@@ -22,12 +22,25 @@ export function deployment(domain, count) {
       restart: "unless-stopped",
       working_dir: "/app",
       command: ["node", "server.mjs"],
-      environment: { KLAS_DOMAIN: domain, KLAS_KEYS: JSON.stringify(keys) },
+      environment: {
+        KLAS_DOMAIN: domain,
+        KLAS_KEYS: JSON.stringify(keys),
+        KLAS_BOT_MODEL: "${KLAS_BOT_MODEL:-}",
+        KLAS_BOT_URL: "${KLAS_BOT_URL:-}",
+        KLAS_BOT_KEY: "${KLAS_BOT_KEY:-}",
+      },
       volumes: [
         "accounts:/data",
-        ...["server", "accounts", "pages", "board", "plan", "weekly"].map(
-          (name) => `../${name}.mjs:/app/${name}.mjs:ro`,
-        ),
+        ...[
+          "server",
+          "accounts",
+          "pages",
+          "board",
+          "plan",
+          "weekly",
+          "bots",
+          "runner",
+        ].map((name) => `../${name}.mjs:/app/${name}.mjs:ro`),
       ],
     },
     edge: {

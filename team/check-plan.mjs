@@ -1,4 +1,64 @@
+import { DatabaseSync } from "node:sqlite";
+import { botStore } from "./runner.mjs";
+import { botPage } from "./bots.mjs";
 import assert from "node:assert/strict";
+
+test("scheduled bots isolate owners, survive restart and never execute model text", async () => {
+  const db = new DatabaseSync(":memory:");
+  let ts = Date.parse("2026-12-24T05:59Z"),
+    calls = 0;
+  const plan = () => ({
+    projects: [{ id: 1, name: "<test>" }],
+    tasks: [{ project: 1, title: "private", owner: 2 }],
+  });
+  const load = () =>
+    botStore(
+      db,
+      plan,
+      () => ts,
+      { KLAS_BOT_URL: "https://example.org", KLAS_BOT_MODEL: "mock" },
+      async (_, opts) => {
+        calls++;
+        if (opts.body.includes("private")) throw Error();
+        return Response.json({
+          choices: [{ message: { content: "<script>/pc cmd" } }],
+        });
+      },
+    );
+  let store = load();
+  const create = {
+    op: "create",
+    type: "ai",
+    project: 1,
+    name: "dot",
+    prompt: "test",
+    schedule: "work",
+    time: "09:00",
+  };
+  await store.act(1, create);
+  await store.tick();
+  assert.equal(calls, 0);
+  ts += 60000;
+  await store.tick();
+  store = load();
+  await store.tick();
+  assert.equal(calls, 1);
+  assert.match(botPage(1, plan(), store.list(1), true), /&lt;script&gt;/);
+  await assert.rejects(store.act(2, { op: "ask", name: "dot" }));
+  await store.act(1, { op: "pause", name: "dot" });
+  ts += 86400000;
+  await store.tick();
+  assert.equal(calls, 1);
+  await assert.rejects(
+    store.act(1, { ...create, name: "bad", type: "pc", shortcut: "ekle test" }),
+  );
+  await store.act(1, { ...create, name: "game", type: "pc", shortcut: "oyun" });
+  assert.equal(
+    (await store.act(1, { op: "ask", name: "game" })).shortcut,
+    "oyun",
+  );
+  db.close();
+});
 import test from "node:test";
 import { change, emptyPlan, week, brief } from "./plan.mjs";
 import { usage } from "./weekly.mjs";

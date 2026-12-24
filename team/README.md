@@ -1,4 +1,12 @@
 # Klas ekip sunucusu
+## Proje botları
+
+Hesap → Botlar bölümünde bir proje seçip bot oluşturun. Plan ve haftalık görev raporu model gerektirmez. Üyeler kendi görevlerini, yönetici tüm görevleri özetler. Her hesabın botları ve son yanıtları özeldir. Ekip sohbetinde mesajın başına `@dot` yazın. Yanıt ayrı bir pencerede görünür. Ana ajana aktarılmaz. Soruları yalnızca özel yapay zekâ botları yorumlar.
+
+İsteğe bağlı model için Compose ortamında `KLAS_BOT_URL` (OpenAI uyumlu tam HTTPS chat/completions adresi), `KLAS_BOT_MODEL` ve gerekiyorsa `KLAS_BOT_KEY` tanımlayın. Anahtarı depoya eklemeyin. Proje notları ve görevler sağlayıcıya gönderilir. Hesap başına 12 bot ve İstanbul gününde 30 model çağrısı vardır.
+
+Hesap servisi yaklaşık 30 saniyede bir kontrol eder. Kapanırsa aynı gün kaçırılan saatleri açılışta işler. Önceki günleri tekrar çalıştırmaz. Yarım kalan çalışmayı elle başlatabilirsiniz. Bilgisayar botları yalnızca hatırlatma kaydeder. Yerel işlem için güncel masaüstü uygulamasında `/pc ekle oyun` ile kaydedilmiş kısayol ve kullanıcı onayı gerekir.
+
 
 Bu kurulum web sürümü içindir. Tek yönetici üye davet eder ve her üyenin mevcut sohbetlerindeki kullanıcı ve ajan metinlerini okuyabilir. Yönetim ekranı üye adına mesaj göndermez, terminal açmaz ve model anahtarlarını listelemez. Sohbetlere yazılan gizli bilgiler yönetici tarafından okunabilir. Silinmiş mesajlar, dosya ekleri ve araç günlükleri yönetici arşivine kopyalanmaz.
 

@@ -1,3 +1,4 @@
+import { botPage } from "./bots.mjs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { board, boardStyles, devices, nav, report } from "./board.mjs";
@@ -87,6 +88,25 @@ export function gateway({ db, domain, keys, request = fetch }) {
       const view = (html) =>
         page("Ekip", html, user).replace("</style>", boardStyles + "</style>");
       const members = db.list().filter((m) => m.active);
+      if (path === "/hesap/bot") {
+        const screen = (note) =>
+          view(
+            botPage(slot, db.plan(), db.bots.list(slot), db.bots.enabled, note),
+          );
+        if (!post) return send(200, screen());
+        const form = Object.fromEntries(await body());
+        const json = { "Content-Type": "application/json" };
+        try {
+          const result = await db.bots.act(slot, form);
+          if (form.op === "ask") return send(200, JSON.stringify(result), json);
+          return redirect("/hesap/bot");
+        } catch (err) {
+          const msg = err.code ? "Bot işlemi başarısız." : err.message;
+          return form.op === "ask"
+            ? send(400, JSON.stringify({ result: msg }), json)
+            : send(400, screen(msg));
+        }
+      }
       if (path === "/hesap/plan") {
         if (!post)
           return send(200, view(board(db.plan(), slot, members, query)));
@@ -238,5 +258,16 @@ if (
   if (process.argv[2] === "bootstrap") {
     console.log(db.bootstrap() ?? "Yönetici zaten etkin.");
     db.close();
-  } else gateway({ db, domain: process.env.KLAS_DOMAIN, keys }).listen(8080);
+  } else {
+    gateway({ db, domain: process.env.KLAS_DOMAIN, keys }).listen(8080);
+    async function schedule() {
+      try {
+        await db.bots.tick();
+      } catch {
+        console.error("Bot zamanlayıcısı çalışmadı.");
+      }
+      setTimeout(schedule, 30000).unref();
+    }
+    void schedule();
+  }
 }

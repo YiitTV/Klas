@@ -20,6 +20,7 @@ nav.team a,.projects a{text-decoration:none;color:#bbc8bf;font-size:15px}nav.tea
 export function nav(slot, active = "") {
   const links = [
     ["plan", "Projeler"],
+    ["bot", "Botlar"],
     ["hafta", "Haftalık özet"],
     ["cihaz", "Cihazlarım"],
     ["", slot ? "Hesabım" : "Üyeler"],

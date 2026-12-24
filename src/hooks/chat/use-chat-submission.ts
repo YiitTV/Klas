@@ -41,7 +41,64 @@ export const useChatSubmission = (
     const phrase = LOCAL_PHRASES.get(trimmedMessage.toLocaleLowerCase("tr-TR"));
     const localRequest =
       PC_COMMAND.test(trimmedMessage) || (localAction && phrase);
-    if (localRequest) {
+    const bot =
+      "__KLAS_TEAM__" in window &&
+      window.__KLAS_TEAM__ === true &&
+      /^@([a-z][a-z0-9_-]{1,23})(?:\s+([\s\S]*))?$/.exec(trimmedMessage);
+    if (bot) {
+      if (hasAttachments || (bot[2]?.length ?? 0) > 2000) {
+        displayErrorToast(
+          "Bota dosyasız, en fazla 2000 karakterlik bir soru gönderin.",
+        );
+        return;
+      }
+      const dialog = document.createElement("dialog");
+      dialog.style.cssText =
+        "margin:auto;background:#16221b;color:white;padding:24px;border-radius:16px;width:min(520px,92vw);max-height:80vh";
+      const output = document.createElement("p");
+      output.style.cssText =
+        "white-space:pre-wrap;overflow-wrap:anywhere;margin:16px 0";
+      output.textContent = "Yanıt bekleniyor…";
+      const close = document.createElement("button");
+      close.textContent = "Kapat";
+      close.onclick = () => dialog.close();
+      dialog.onclose = () => dialog.remove();
+      dialog.append("@" + bot[1], output, close);
+      document.body.append(dialog);
+      dialog.showModal();
+      void fetch("/hesap/bot", {
+        method: "POST",
+        body: new URLSearchParams({
+          op: "ask",
+          name: bot[1],
+          question: bot[2] || "",
+        }),
+      })
+        .then((res) => res.json())
+        .then(({ result, shortcut }) => {
+          output.textContent = result;
+          if (
+            localAction &&
+            typeof shortcut === "string" &&
+            /^[\p{L}\d_-]{1,40}$/u.test(shortcut)
+          ) {
+            const launch = document.createElement("button");
+            launch.textContent = "Kısayolu aç · " + shortcut;
+            launch.style.marginLeft = "20px";
+            launch.onclick = () => {
+              dialog.close();
+              void localAction(shortcut).catch(() =>
+                displayErrorToast(t(I18nKey.STATUS$ERROR)),
+              );
+            };
+            dialog.append(launch);
+          }
+        })
+        .catch(() => {
+          output.textContent =
+            "Bota ulaşılamadı. Ekip oturumunuzu kontrol edin.";
+        });
+    } else if (localRequest) {
       if (!localAction || hasAttachments) {
         displayErrorToast(t(I18nKey.KLAS$LOCAL_ONLY));
         return;
@@ -57,7 +114,7 @@ export const useChatSubmission = (
     // Clear the input
     clearTextContent(chatInputRef.current);
     clearFileInput(fileInputRef.current);
-    if (localRequest) {
+    if (localRequest || bot) {
       chatInputRef.current?.dispatchEvent(
         new Event("input", { bubbles: true }),
       );

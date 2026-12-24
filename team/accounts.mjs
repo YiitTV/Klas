@@ -1,3 +1,4 @@
+import { botStore } from "./runner.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, createHash, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
@@ -52,6 +53,7 @@ export function accounts(file, capacity, now = Date.now) {
   const attempts = new Map();
   let hashing = false;
   return {
+    bots: botStore(db, plan, now),
     plan,
     update(slot, form) {
       db.exec("BEGIN IMMEDIATE");
