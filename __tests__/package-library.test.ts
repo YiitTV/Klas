@@ -149,10 +149,10 @@ describe("package library metadata", () => {
 
   it("uses local dev commands without Docker", () => {
     expect(packageJson.scripts.dev).toBe(
-      "node --env-file-if-exists=.env scripts/dev-with-automation.mjs",
+      "node --env-file-if-exists=.env --import ./scripts/klas-defaults.mjs scripts/dev-with-automation.mjs",
     );
     expect(packageJson.scripts["dev:static"]).toBe(
-      "node --env-file-if-exists=.env scripts/dev-static.mjs",
+      "node --env-file-if-exists=.env --import ./scripts/klas-defaults.mjs scripts/dev-static.mjs",
     );
     expect(packageJson.scripts["dev:minimal"]).toBe(
       "node --env-file-if-exists=.env scripts/dev-safe.mjs",

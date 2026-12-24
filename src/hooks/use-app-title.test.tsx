@@ -51,9 +51,7 @@ describe("useAppTitle", () => {
 
     const { result } = renderAppTitleHook();
 
-    await waitFor(() =>
-      expect(result.current).toBe("My Conversation | Klas"),
-    );
+    await waitFor(() => expect(result.current).toBe("My Conversation | Klas"));
   });
 
   it("returns the app name while conversation data is loading", async () => {
@@ -118,8 +116,6 @@ describe("useAppTitle", () => {
 
     const { result } = renderAppTitleHook();
 
-    await waitFor(() =>
-      expect(result.current).toBe("My Conversation | Klas"),
-    );
+    await waitFor(() => expect(result.current).toBe("My Conversation | Klas"));
   });
 });
