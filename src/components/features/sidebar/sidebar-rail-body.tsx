@@ -503,6 +503,16 @@ export function SidebarRailBody({
             )}
           >
             <AgentCanvasVersionTile hideWhenUpToDate />
+            {typeof window !== "undefined" &&
+              "__KLAS_TEAM__" in window &&
+              window.__KLAS_TEAM__ === true && (
+                <a
+                  className="rounded-md px-2 py-1 text-sm text-text-secondary hover:bg-surface hover:text-contrast"
+                  href="/hesap"
+                >
+                  {t(I18nKey.KLAS$ACCOUNT)}
+                </a>
+              )}
             <BackendSelector
               sidebarCollapsed={collapsed}
               openUpward

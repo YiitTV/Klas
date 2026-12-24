@@ -1,4 +1,22 @@
 {
+  "KLAS$ACCOUNT": {
+    "en": "My account",
+    "ja": "マイアカウント",
+    "zh-CN": "我的账户",
+    "zh-TW": "我的帳戶",
+    "ko-KR": "내 계정",
+    "no": "Min konto",
+    "it": "Il mio account",
+    "pt": "Minha conta",
+    "es": "Mi cuenta",
+    "ar": "حسابي",
+    "fr": "Mon compte",
+    "tr": "Hesabım",
+    "de": "Mein Konto",
+    "uk": "Мій обліковий запис",
+    "ca": "El meu compte",
+    "id": "Akun saya"
+  },
   "KLAS$LOCAL_ACTIONS": {
     "en": "Computer shortcuts",
     "ja": "PC のショートカット",

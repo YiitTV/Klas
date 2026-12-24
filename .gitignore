@@ -41,6 +41,7 @@ build-fresh/
 
 # Electron desktop build outputs
 /dist-electron/
+/team/runtime/
 # Downloaded uv binary (populated by `npm run download-uv` before packaging)
 /resources/bin/
 # Downloaded Node.js distribution (populated by `npm run download-node` before packaging)

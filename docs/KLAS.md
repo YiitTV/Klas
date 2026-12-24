@@ -33,6 +33,8 @@ Tarayıcıda `http://localhost:8000` adresini açın. İlk açılış, Python pa
 
 ## Sunucuda
 
+Birden fazla kullanıcı için [ekip kurulumu](../team/README.md) ile başlayın. Her üyeye ayrı çalışma ortamı açılır. Aşağıdaki tek anahtarlı kurulum kişisel kullanım içindir.
+
 Sunucudaki sohbeti Windows uygulamasında kullanmak için **Sunucuları yönet → Sunucu ekle** ile kendi Klas sunucunuza bağlanın. Sohbeti o bağlantıda başlatın. Model sağlayıcısı, 9Router ve çalışma dosyaları da sunucudan erişilebilir olmalı. Masaüstünü kapattığınızda sunucudaki çalışan görev devam edebilir. Sunucu yeniden başlatıldığında yarım kalan bir görevin otomatik sürdürülmesi garanti edilmez.
 
 ## Aynı sohbette Windows kısayolları

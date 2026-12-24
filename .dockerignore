@@ -29,6 +29,7 @@ coverage/
 Thumbs.db
 
 # Environment
+team/runtime/
 .env
 .env.*
 !.env.sample

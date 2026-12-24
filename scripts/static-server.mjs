@@ -411,6 +411,10 @@ function makeConfigInjectionScript(
 ) {
   const parts = [];
 
+  if (process.env.KLAS_TEAM === "1") {
+    parts.push("window.__KLAS_TEAM__=true;");
+  }
+
   if (sessionApiKey) {
     const keyLiteral = serializeForInlineScript(sessionApiKey);
     // Window global — read at module init by getBakedSessionApiKey().

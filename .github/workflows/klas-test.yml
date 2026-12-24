@@ -19,6 +19,17 @@ permissions:
   contents: read
 
 jobs:
+  accounts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.22.1"
+      - run: node --test team/check.mjs
+      - run: node team/check-stack.mjs
+
   lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
