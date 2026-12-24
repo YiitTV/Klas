@@ -1,6 +1,8 @@
 # Klas ekip sunucusu
 ## Proje botları
 
+Ekip sohbetindeki cihaz botu komutunu kopyalayıp Windows uygulamasındaki sohbete yapıştırın. Örneğin `@dot /pc oyun` yerel kısayolu onaya sunar. Tarayıcıdan bilgisayara doğrudan erişim yoktur.
+
 Hesap → Botlar bölümünde bir proje seçip bot oluşturun. Plan ve haftalık görev raporu model gerektirmez. Üyeler kendi görevlerini, yönetici tüm görevleri özetler. Her hesabın botları ve son yanıtları özeldir. Ekip sohbetinde mesajın başına `@dot` yazın. Yanıt ayrı bir pencerede görünür. Ana ajana aktarılmaz. Soruları yalnızca özel yapay zekâ botları yorumlar.
 
 İsteğe bağlı model için Compose ortamında `KLAS_BOT_URL` (OpenAI uyumlu tam HTTPS chat/completions adresi), `KLAS_BOT_MODEL` ve gerekiyorsa `KLAS_BOT_KEY` tanımlayın. Anahtarı depoya eklemeyin. Proje notları ve görevler sağlayıcıya gönderilir. Hesap başına 12 bot ve İstanbul gününde 30 model çağrısı vardır.

@@ -79,9 +79,9 @@ export function context(b, plan, slot) {
 export function summary(b, plan, slot, now = Date.now()) {
   if (b.type === "pc")
     return (
-      "Masaüstü sohbetinde @" +
+      "Windows uygulamasının sohbetine yapıştırıp onaylayın.\n@" +
       b.name +
-      " yazıp onaylayın. Kısayol: " +
+      " /pc " +
       b.shortcut
     );
   if (b.type === "ai") return "Bu önizlemede model bağlantısı kapalı.";

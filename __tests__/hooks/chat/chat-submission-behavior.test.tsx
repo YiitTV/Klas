@@ -75,6 +75,7 @@ afterEach(() => {
 describe("chat submission behavior", () => {
   it.each([
     ["Oyunu aç", "oyun"],
+    ["@dot /pc oyun", "oyun"],
     ["/pc ekle test", "ekle test"],
     ["CMD aç", "cmd"],
     ["/pc", ""],

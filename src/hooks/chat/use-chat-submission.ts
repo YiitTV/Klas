@@ -39,13 +39,18 @@ export const useChatSubmission = (
 
     const localAction = window.desktopShell?.localAction;
     const phrase = LOCAL_PHRASES.get(trimmedMessage.toLocaleLowerCase("tr-TR"));
+    const handoff =
+      localAction &&
+      /^@[a-z][a-z0-9_-]{1,23} \/pc ([\p{L}\d_-]{1,40})$/u.exec(
+        trimmedMessage,
+      )?.[1];
     const localRequest =
-      PC_COMMAND.test(trimmedMessage) || (localAction && phrase);
+      PC_COMMAND.test(trimmedMessage) || (localAction && phrase) || handoff;
     const bot =
       "__KLAS_TEAM__" in window &&
       window.__KLAS_TEAM__ === true &&
       /^@([a-z][a-z0-9_-]{1,23})(?:\s+([\s\S]*))?$/.exec(trimmedMessage);
-    if (bot) {
+    if (bot && !handoff) {
       if (hasAttachments || (bot[2]?.length ?? 0) > 2000) {
         displayErrorToast(
           "Bota dosyasız, en fazla 2000 karakterlik bir soru gönderin.",
@@ -78,18 +83,22 @@ export const useChatSubmission = (
         .then(({ result, shortcut }) => {
           output.textContent = result;
           if (
-            localAction &&
             typeof shortcut === "string" &&
             /^[\p{L}\d_-]{1,40}$/u.test(shortcut)
           ) {
             const launch = document.createElement("button");
-            launch.textContent = "Kısayolu aç · " + shortcut;
+            const command = "@" + bot[1] + " /pc " + shortcut;
+            launch.textContent = "Masaüstü komutunu kopyala";
             launch.style.marginLeft = "20px";
             launch.onclick = () => {
-              dialog.close();
-              void localAction(shortcut).catch(() =>
-                displayErrorToast(t(I18nKey.STATUS$ERROR)),
-              );
+              void navigator.clipboard
+                ?.writeText(command)
+                .then(() => {
+                  launch.textContent = "Kopyalandı";
+                })
+                .catch(() => {
+                  launch.textContent = command;
+                });
             };
             dialog.append(launch);
           }
@@ -103,7 +112,8 @@ export const useChatSubmission = (
         displayErrorToast(t(I18nKey.KLAS$LOCAL_ONLY));
         return;
       }
-      const action = phrase ?? trimmedMessage.replace(PC_COMMAND, "").trim();
+      const action =
+        handoff ?? phrase ?? trimmedMessage.replace(PC_COMMAND, "").trim();
       void localAction(action).catch(() =>
         displayErrorToast(t(I18nKey.STATUS$ERROR)),
       );
