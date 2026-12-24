@@ -528,11 +528,6 @@ describe("HomeChatLauncher", () => {
     const activeOption = screen.getByRole("radio", { checked: true });
     const roles = [
       [screen.getByRole("heading", { level: 1 }), "color", "--oh-contrast"],
-      [
-        screen.getByTestId("home-header-subtitle"),
-        "color",
-        "--oh-text-tertiary",
-      ],
       [activeOption, "color", "--oh-contrast"],
       [screen.getByRole("radio", { checked: false }), "color", "--oh-muted"],
       [
@@ -572,6 +567,10 @@ describe("HomeChatLauncher", () => {
       }
       return undefined;
     };
+    // The subtitle is now screen-reader only in every theme.
+    const subtitle = screen.getByTestId("home-header-subtitle");
+    expect(declaration(subtitle, "position")).toBe("absolute");
+    expect(declaration(subtitle, "overflow")).toBe("hidden");
     const colors = roles.map(([element, property, token]) => ({
       value: declaration(element, property),
       token,
