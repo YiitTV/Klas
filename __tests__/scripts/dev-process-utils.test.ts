@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   getProcessTreeSpawnOptions,
   isProcessRunning,
+  parseWhereOutput,
   resolveWindowsCommand,
 } from "../../scripts/dev-process-utils.mjs";
 
@@ -54,6 +55,24 @@ describe("dev process utils", () => {
 
     expect(exitCode).toBe(0);
     expect(stdout).toBe(constraint);
+  });
+});
+
+describe("parseWhereOutput", () => {
+  it("returns the first match", () => {
+    expect(parseWhereOutput("C:\\a\\uvx.exe\r\nC:\\b\\uvx.exe\r\n")).toBe(
+      "C:\\a\\uvx.exe",
+    );
+  });
+
+  it("rejects a path garbled by the console code page", () => {
+    // "C:\Users\yıldız" as code page 857 bytes, decoded as UTF-8.
+    const stdout = Buffer.from(
+      "433a5c55736572735c798d6c648d7a5c7576782e6578650d0a",
+      "hex",
+    ).toString("utf8");
+
+    expect(parseWhereOutput(stdout)).toBeNull();
   });
 });
 

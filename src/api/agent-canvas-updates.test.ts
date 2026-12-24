@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 describe("fetchLatestAgentCanvasVersion", () => {
-  it("fetches the npm registry latest dist-tag and returns the trimmed version", async () => {
+  it("fetches the fork's published version and returns the trimmed version", async () => {
     const fetchMock = stubFetchResponse({
       ok: true,
       json: async () => ({ version: " 1.6.0 " }),
@@ -20,7 +20,7 @@ describe("fetchLatestAgentCanvasVersion", () => {
 
     await expect(fetchLatestAgentCanvasVersion()).resolves.toBe("1.6.0");
     expect(fetchMock).toHaveBeenCalledWith(
-      "https://registry.npmjs.org/@openhands/agent-canvas/latest",
+      "https://raw.githubusercontent.com/YiitTV/Klas/main/package.json",
       expect.objectContaining({ headers: { Accept: "application/json" } }),
     );
   });

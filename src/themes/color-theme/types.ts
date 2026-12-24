@@ -1,6 +1,7 @@
 import type { AgentServerUICssVariableName } from "#/styles/agent-server-ui-style-scope";
 
 export type ColorThemeKey =
+  | "klas"
   | "openhands-deepsea"
   | "openhands-neutral"
   | "openhands-neo"

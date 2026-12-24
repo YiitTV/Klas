@@ -1,3 +1,11 @@
+# Klas
+
+Küçük ekipler için ortak yapay zeka çalışma alanı. Kurulum ve 9Router ayarı: **[docs/KLAS.md](docs/KLAS.md)**
+
+Klas, OpenHands Agent Canvas projesinin MIT lisanslı bir türevidir ve OpenHands ekibiyle bağlantısı yoktur. Özgün belgeler aşağıdadır.
+
+---
+
 <a name="readme-top"></a>
 
 <div align="center">

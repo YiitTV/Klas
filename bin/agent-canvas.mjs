@@ -11,6 +11,7 @@
  * but serves pre-built static assets instead of the Vite dev server.
  */
 
+import "../scripts/klas-defaults.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -162,13 +163,13 @@ try {
   ({ main } = await import("../scripts/dev-with-automation.mjs"));
 } catch (err) {
   console.error("Failed to load required scripts. Try reinstalling:");
-  console.error("  npm install -g @openhands/agent-canvas@latest");
+  console.error("  npm ci && npm run build");
   console.error(`\nError: ${err.message}`);
   process.exit(1);
 }
 
 main({
-  bannerTitle: "Agent Canvas",
+  bannerTitle: "Klas",
   staticMode: true,
   staticDir: BUILD_DIR,
   mode: "agent-canvas",

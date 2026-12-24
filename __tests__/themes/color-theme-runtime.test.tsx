@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentServerUIRoot } from "#/components/providers/agent-server-ui-root";
 import {
   AVAILABLE_COLOR_THEMES,
+  COLOR_THEMES,
   COLOR_THEME_BOOTSTRAP_SCRIPT,
   DEFAULT_COLOR_THEME,
   applyColorTheme,
@@ -90,6 +91,7 @@ describe("color themes", () => {
     "solarized-light",
     "paper",
     "openhands-neutral",
+    "klas",
   ] as const)("bootstraps %s before React mounts", (key) => {
     // Reproduce the prerendered dark wrapper while app initialization waits.
     render(<AgentServerUIRoot data-testid="shell">Canvas</AgentServerUIRoot>);
@@ -102,7 +104,7 @@ describe("color themes", () => {
       document.getElementById("oh-color-theme-override")?.textContent,
     ).toBe(getColorThemeCss(key));
     expect(document.documentElement.style.colorScheme).toBe(
-      key === "openhands-neutral" ? "dark" : "light",
+      COLOR_THEMES[key].appearance,
     );
     // A later base sheet must not restore HeroUI's dark native controls.
     const heroSheet = document.createElement("style");
@@ -110,7 +112,7 @@ describe("color themes", () => {
     document.head.appendChild(heroSheet);
     try {
       expect(getComputedStyle(wrapper).colorScheme).toBe(
-        key === "openhands-neutral" ? "dark" : "light",
+        COLOR_THEMES[key].appearance,
       );
     } finally {
       heroSheet.remove();

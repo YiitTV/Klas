@@ -51,6 +51,7 @@ import { QUERY_KEYS } from "#/hooks/query/query-keys";
 import { AgentServerUIRoot } from "#/components/providers";
 import { TelemetryConsentBanner } from "#/components/features/analytics/telemetry-consent-banner";
 import { buildAgentCanvasPath } from "#/utils/base-path";
+import { isTelemetryBuildEnabled } from "#/services/telemetry";
 import { useOnboardingCompletion } from "#/components/features/onboarding/use-onboarding-completion";
 import {
   NavigationProvider,
@@ -270,6 +271,7 @@ function LocalFirstRunOnboardingSequence({
   }
 
   const needsTelemetryChoice =
+    isTelemetryBuildEnabled() &&
     settings.isSuccess &&
     settings.data?.user_consents_to_analytics === null &&
     !hasAnsweredTelemetry;
@@ -327,8 +329,8 @@ export const links: LinksFunction = () => [
 ];
 
 export const meta: MetaFunction = () => [
-  { title: "OpenHands" },
-  { name: "description", content: "Let's Start Building!" },
+  { title: "Klas" },
+  { name: "description", content: "Ekibin ortak yapay zeka çalışma alanı" },
 ];
 
 export default function App() {

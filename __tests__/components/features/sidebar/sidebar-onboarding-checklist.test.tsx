@@ -24,7 +24,6 @@ import { ONBOARDING_COMPLETED_STORAGE_KEY } from "#/components/features/onboardi
 import { GettingStartedChecklistSwitch } from "#/components/features/settings/app-settings/getting-started-checklist-switch";
 import { SidebarOnboardingChecklist } from "#/components/features/sidebar/sidebar-onboarding-checklist";
 import {
-  OPENHANDS_SLACK_COMMUNITY_URL,
   SIDEBAR_ONBOARDING_CHECKLIST_CUSTOMIZE_EXPLORED_STORAGE_KEY,
   SIDEBAR_ONBOARDING_CHECKLIST_MINIMIZED_STORAGE_KEY,
   SIDEBAR_ONBOARDING_CHECKLIST_SLACK_JOINED_STORAGE_KEY,
@@ -170,36 +169,11 @@ describe("SidebarOnboardingChecklist", () => {
       screen.getByTestId("sidebar-onboarding-checklist-item-customize-agent"),
     ).toHaveAttribute("href", "/agents");
     expect(
-      screen.getByTestId("sidebar-onboarding-checklist-item-join-slack"),
-    ).toHaveAttribute("href", OPENHANDS_SLACK_COMMUNITY_URL);
-    expect(
-      screen.getByTestId("sidebar-onboarding-checklist-item-join-slack"),
-    ).toHaveAttribute("target", "_blank");
+      screen.queryByTestId("sidebar-onboarding-checklist-item-join-slack"),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByText(I18nKey.SIDEBAR$ONBOARDING_CHECKLIST_CONFIGURE_LLM),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(I18nKey.SIDEBAR$ONBOARDING_CHECKLIST_JOIN_SLACK),
-    ).toBeInTheDocument();
-  });
-
-  it("marks Join Slack complete after the invite link is clicked", async () => {
-    const user = userEvent.setup();
-    renderChecklist();
-
-    const slackItem = screen.getByTestId(
-      "sidebar-onboarding-checklist-item-join-slack",
-    );
-    expect(
-      screen.getByText(I18nKey.SIDEBAR$ONBOARDING_CHECKLIST_JOIN_SLACK),
-    ).not.toHaveClass("line-through");
-
-    await user.click(slackItem);
-
-    expect(readSidebarOnboardingChecklistSlackJoined()).toBe(true);
-    expect(
-      screen.getByText(I18nKey.SIDEBAR$ONBOARDING_CHECKLIST_JOIN_SLACK),
-    ).toHaveClass("line-through");
   });
 
   it("does not complete subscription setup merely from visiting agent settings", () => {
@@ -532,24 +506,6 @@ describe("SidebarOnboardingChecklist", () => {
       captureMock.mock.calls.filter(
         ([name]) => name === "onboarding_link_clicked",
       );
-
-    it("captures a single onboarding_link_clicked when the Join Slack row is clicked", async () => {
-      const user = userEvent.setup();
-      renderChecklist();
-
-      await user.click(
-        screen.getByTestId("sidebar-onboarding-checklist-item-join-slack"),
-      );
-
-      expect(linkClickEvents()).toHaveLength(1);
-      expect(linkClickEvents()[0][1]).toMatchObject({
-        link_id: "join_slack",
-        destination_type: "community",
-        surface: "landing_checklist",
-        checklist_item: "join_slack",
-        is_external: true,
-      });
-    });
 
     it("captures onboarding_link_clicked for an internal row and still navigates", async () => {
       const user = userEvent.setup();

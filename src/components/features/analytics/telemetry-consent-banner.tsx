@@ -15,7 +15,10 @@ import {
   BaseModalDescription,
 } from "#/components/shared/modals/confirmation-modals/base-modal";
 import { BrandButton } from "#/components/features/settings/brand-button";
-import { setTelemetryConsent } from "#/services/telemetry";
+import {
+  isTelemetryBuildEnabled,
+  setTelemetryConsent,
+} from "#/services/telemetry";
 
 interface TelemetryConsentBannerProps {
   onChoice?: (granted: boolean) => void;
@@ -41,6 +44,7 @@ function LocalTelemetryConsentBanner({
   }, [backend.id]);
 
   const shouldShow =
+    isTelemetryBuildEnabled() &&
     isBackendConnected &&
     hasLoadedSettings &&
     settings?.user_consents_to_analytics === null &&

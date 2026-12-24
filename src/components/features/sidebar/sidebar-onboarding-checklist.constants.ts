@@ -32,11 +32,12 @@ export const SIDEBAR_ONBOARDING_CHECKLIST_ITEM_IDS = [
   "schedule-task",
   "customize-agent",
   "connect-mcp",
-  "join-slack",
 ] as const;
 
 export type SidebarOnboardingChecklistItemId =
-  (typeof SIDEBAR_ONBOARDING_CHECKLIST_ITEM_IDS)[number];
+  | (typeof SIDEBAR_ONBOARDING_CHECKLIST_ITEM_IDS)[number]
+  // Supported upstream; Klas does not list the OpenHands Slack invite.
+  | "join-slack";
 
 export type SidebarOnboardingChecklistInternalItemId = Exclude<
   SidebarOnboardingChecklistItemId,

@@ -92,7 +92,7 @@ export function validateSharedDefaults(
   if (!isPlainObject(data)) {
     throw createInvalidDefaultsError(
       `${sourceLabel} is stale or invalid (expected a JSON object). ` +
-        "Reinstall or rebuild OpenHands Agent Canvas with a current config/defaults.json.",
+        "Reinstall or rebuild Klas with a current config/defaults.json.",
     );
   }
 
@@ -114,7 +114,7 @@ export function validateSharedDefaults(
   if (missing.length > 0) {
     throw createInvalidDefaultsError(
       `${sourceLabel} is stale or outdated (missing required entries: ${missing.join(", ")}). ` +
-        "Reinstall or rebuild OpenHands Agent Canvas with a current config/defaults.json.",
+        "Reinstall or rebuild Klas with a current config/defaults.json.",
       missing,
     );
   }
@@ -140,7 +140,7 @@ export function loadSharedDefaults(
     const detail = err instanceof Error ? err.message : String(err);
     throw createInvalidDefaultsError(
       `${sourceLabel} could not be read (${detail}). ` +
-        "Reinstall or rebuild OpenHands Agent Canvas with a current config/defaults.json.",
+        "Reinstall or rebuild Klas with a current config/defaults.json.",
     );
   }
 
@@ -151,7 +151,7 @@ export function loadSharedDefaults(
     const detail = err instanceof Error ? err.message : String(err);
     throw createInvalidDefaultsError(
       `${sourceLabel} is invalid JSON (${detail}). ` +
-        "Reinstall or rebuild OpenHands Agent Canvas with a current config/defaults.json.",
+        "Reinstall or rebuild Klas with a current config/defaults.json.",
     );
   }
 

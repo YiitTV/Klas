@@ -125,7 +125,9 @@ export function SidebarNavLink({
             {icon}
           </SidebarCollapsedIconSlot>
         ) : (
-          <span className={SIDEBAR_ICON_SLOT_CLASS}>{icon}</span>
+          <span className={cn(SIDEBAR_ICON_SLOT_CLASS, active && "text-focus")}>
+            {icon}
+          </span>
         )
       ) : null}
       <span className={sidebarNavLabelClassName(collapsed)}>{label}</span>

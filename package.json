@@ -80,8 +80,9 @@
     "zustand": "5.1.0"
   },
   "scripts": {
-    "dev": "node --env-file-if-exists=.env scripts/dev-with-automation.mjs",
-    "dev:static": "node --env-file-if-exists=.env scripts/dev-static.mjs",
+    "klas": "node --env-file-if-exists=.env bin/agent-canvas.mjs",
+    "dev": "node --env-file-if-exists=.env --import ./scripts/klas-defaults.mjs scripts/dev-with-automation.mjs",
+    "dev:static": "node --env-file-if-exists=.env --import ./scripts/klas-defaults.mjs scripts/dev-static.mjs",
     "dev:extra-backend": "node --env-file-if-exists=.env scripts/dev-extra-backend.mjs",
     "dev:minimal": "node --env-file-if-exists=.env scripts/dev-safe.mjs",
     "dev:frontend": "npm run make-i18n && cross-env VITE_MOCK_API=false react-router dev",

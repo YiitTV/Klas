@@ -358,6 +358,16 @@ async function getPostHog(): Promise<PostHog | null> {
 }
 
 /**
+ * False when this deployment hard-disables telemetry. There is then nothing to
+ * consent to, so the consent prompt and the settings switch are not shown.
+ */
+export function isTelemetryBuildEnabled(): boolean {
+  return (
+    import.meta.env?.VITE_DO_NOT_TRACK !== "1" && !isRuntimeDoNotTrackEnabled()
+  );
+}
+
+/**
  * Check if telemetry is disabled via environment variable or browser setting.
  * Works in both Node.js and browser (Vite) environments.
  */

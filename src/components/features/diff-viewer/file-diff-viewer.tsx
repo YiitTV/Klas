@@ -62,6 +62,7 @@ const STATUS_MAP: Record<GitChangeStatus, string | IconType> = {
 };
 
 const MONACO_THEME_NAMES: Record<ColorThemeKey, string> = {
+  klas: "openhands-diff-klas",
   "openhands-deepsea": "openhands-diff-dark",
   "openhands-neutral": "openhands-diff-dark",
   "openhands-neo": "openhands-diff-dark",
@@ -86,6 +87,37 @@ const beforeMount = (monaco: Monaco) => {
       "diffEditor.insertedLineBackground": "#003f00AA",
       "diffEditor.removedLineBackground": "#5a0000AA",
       "diffEditor.border": "var(--oh-border-subtle)",
+      "editorUnnecessaryCode.border": "#00000000",
+      "editorUnnecessaryCode.opacity": "rgba(0, 0, 0, 0.467)",
+    },
+  });
+
+  monaco.editor.defineTheme("openhands-diff-klas", {
+    base: "vs-dark",
+    inherit: true,
+    rules: [
+      { token: "", foreground: "E2EAE5" },
+      { token: "comment", foreground: "87978D", fontStyle: "italic" },
+      { token: "keyword", foreground: "C7A8FF" },
+      { token: "string", foreground: "ECCA7F" },
+      { token: "number", foreground: "FF9E80" },
+      { token: "type", foreground: "5FD3C4" },
+      { token: "delimiter", foreground: "B0BDB5" },
+    ],
+    colors: {
+      "editor.background": "#111613",
+      "editor.foreground": "#E2EAE5",
+      "editorLineNumber.foreground": "#87978D",
+      "editorLineNumber.activeForeground": "#E2EAE5",
+      "editorGutter.background": "#111613",
+      "editor.lineHighlightBackground": "#19201C",
+      "editor.selectionBackground": "#5FEB5A40",
+      "editor.inactiveSelectionBackground": "#5FEB5A26",
+      "diffEditor.insertedTextBackground": "#35D0BA33",
+      "diffEditor.removedTextBackground": "#FF827233",
+      "diffEditor.insertedLineBackground": "#35D0BA1A",
+      "diffEditor.removedLineBackground": "#FF82721A",
+      "diffEditor.border": "#232C27",
       "editorUnnecessaryCode.border": "#00000000",
       "editorUnnecessaryCode.opacity": "rgba(0, 0, 0, 0.467)",
     },

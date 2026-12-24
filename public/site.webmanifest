@@ -1,7 +1,7 @@
 {
-    "name": "OpenHands",
-    "short_name": "OpenHands",
-    "description": "OpenHands AI-powered development workspace.",
+    "name": "Klas",
+    "short_name": "Klas",
+    "description": "Ekibin ortak yapay zeka çalışma alanı.",
     "start_url": "./",
     "scope": "./",
     "categories": ["productivity"],
@@ -17,7 +17,7 @@
             "type": "image/png"
         }
     ],
-    "theme_color": "#181818",
-    "background_color": "#181818",
+    "theme_color": "#0a0d0b",
+    "background_color": "#0a0d0b",
     "display": "standalone"
 }

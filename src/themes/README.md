@@ -4,6 +4,16 @@ Canvas has three rendering systems: scoped CSS/HeroUI for the interface, Prism
 and Monaco for code, and xterm for terminal output. A palette must cover all of
 them; changing the page background alone is not a complete theme.
 
+## Klas
+
+Klas (`klas`) is the default: near-black neutrals with a faint green cast and
+one bright green. The green marks the primary action, keyboard focus, the active
+navigation icon and the logo, and nothing else. Success is teal so a finished or
+connected state is not mistaken for an action. `--oh-border` is a 3:1 control
+edge; rules inside a panel use `--oh-border-subtle`. The contrast floors are
+asserted in `klas-theme.test.ts`. A stored preference for another palette still
+wins over the default.
+
 ## Paper
 
 Paper (`paper`) is an optional light palette printed like an old newspaper:
@@ -14,7 +24,7 @@ inks that stay readable as text; there is no blue in the interface. Code,
 diffs and terminal output follow the same inks: reserved words in bold ink,
 comments faded, literals in the spot and status inks. Select it in Settings →
 Application → Color Theme. It uses the existing `setColorTheme` and browser
-preference; OpenHands-Neutral remains the default. Paper stays light
+preference; Klas remains the default. Paper stays light
 regardless of the operating system's appearance.
 
 Newsreader is used only for `h1`, `h2`, and `.heading`. Dense controls, message

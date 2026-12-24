@@ -92,7 +92,7 @@ const appIconPath = join(
 // icon. Must match appId in electron-builder.config.mjs, and must be set
 // before any BrowserWindow is created.
 if (process.platform === "win32") {
-  app.setAppUserModelId("dev.openhands.agent-canvas");
+  app.setAppUserModelId("io.github.yiittv.klas");
 }
 
 // ── Bundled uv ────────────────────────────────────────────────────────────────
@@ -670,6 +670,7 @@ async function startStack() {
   const entryUrl = pathToFileURL(
     join(scriptsDir, "dev-with-automation.mjs"),
   ).href;
+  await import(pathToFileURL(join(scriptsDir, "klas-defaults.mjs")).href);
   const { main } = await import(entryUrl);
 
   // main() starts agent-server + automation backend + static server + ingress.
@@ -681,7 +682,7 @@ async function startStack() {
   //   onServiceLog: stream uvx/agent-server output to the loading window so
   //     the user sees progress instead of an indefinite spinner.
   const result = await main({
-    bannerTitle: "OpenHands Agent Canvas",
+    bannerTitle: "Klas",
     staticMode: true,
     staticDir: buildDir,
     mode: "agent-canvas",
@@ -741,7 +742,7 @@ function failStartup(err) {
     ? `\n\nRecent service errors:\n${recentServiceErrors.join("\n")}`
     : "";
   dialog.showErrorBox(
-    "OpenHands Agent Canvas failed to start",
+    "Klas failed to start",
     summary + errorTail,
   );
   app.quit();
@@ -781,7 +782,7 @@ app.whenReady().then(async () => {
     dialog.showErrorBox(
       "Missing prerequisite: uv",
       app.isPackaged
-        ? "The bundled uv binary could not be found. Please reinstall OpenHands Agent Canvas."
+        ? "The bundled uv binary could not be found. Please reinstall Klas."
         : "uv (uvx) is not installed.\n\nInstall it from https://docs.astral.sh/uv/ then restart.",
     );
     app.quit();

@@ -4,7 +4,7 @@ export const DEFAULT_SETTINGS: Settings = {
   llm_model: "openai/gpt-5.6-sol",
   llm_base_url: "",
   agent: "CodeActAgent",
-  language: "en",
+  language: "tr",
   llm_api_key: null,
   llm_api_key_set: false,
   search_api_key_set: false,

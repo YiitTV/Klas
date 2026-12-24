@@ -81,7 +81,30 @@ const paper: ITheme = {
   selectionBackground: "rgba(154, 38, 22, 0.18)",
 };
 
+// ANSI green matches the accent; every slot, including both blacks, stays
+// visible on the near-black terminal surface.
+const klas: ITheme = {
+  black: "#62726a",
+  red: "#ff8272",
+  green: "#5feb5a",
+  yellow: "#f2bc4e",
+  blue: "#74b4ff",
+  magenta: "#c7a8ff",
+  cyan: "#35d0ba",
+  white: "#cbd6cf",
+  brightBlack: "#87978d",
+  brightRed: "#ffa396",
+  brightGreen: "#93f58f",
+  brightYellow: "#ffd57f",
+  brightBlue: "#a3ceff",
+  brightMagenta: "#dcc8ff",
+  brightCyan: "#7be6d6",
+  brightWhite: "#f3f8f5",
+  selectionBackground: "rgba(95, 235, 90, 0.25)",
+};
+
 const palettes: Record<ColorThemeKey, ITheme> = {
+  klas,
   "openhands-deepsea": dark,
   "openhands-neutral": dark,
   "openhands-neo": dark,

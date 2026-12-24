@@ -22,7 +22,7 @@ import config from "../../electron-builder.config.mjs";
 
 const afterPack = config.afterPack as (ctx: unknown) => Promise<void>;
 
-const PRODUCT_FILENAME = "OpenHands Agent Canvas";
+const PRODUCT_FILENAME = "Klas";
 const REPO_DEFAULTS_JSON = readFileSync(
   join(import.meta.dirname, "../../config/defaults.json"),
   "utf8",

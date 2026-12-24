@@ -3,23 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OpenHands Agent Canvas</title>
+  <title>Klas</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
     /* Agent Canvas design tokens. The splash renders before the frontend is
        served, so it cannot import the app's CSS — these values mirror the
-       static baseline in src/tailwind.css / src/index.css. Keep in sync. */
+       default Klas palette (src/themes/color-theme/definitions/klas.ts). Keep in sync. */
     :root {
-      --oh-background: #0b0e14; /* cool-grey-950 */
-      --oh-foreground: #eef2f7; /* cool-grey-100 */
-      --oh-muted: #a3b0c4; /* cool-grey-400 */
-      --oh-text-dim: #7e8a9e; /* cool-grey-500 */
-      --oh-text-subtle: #626d82; /* cool-grey-600 */
-      --oh-border: #4b5468; /* cool-grey-700 */
-      --oh-border-subtle: #383f50; /* cool-grey-800 */
-      --oh-surface-deep: #05070a; /* cool-grey-975 */
-      --oh-color-danger: #e76a5e;
+      --oh-background: #0a0d0b; /* cool-grey-950 */
+      --oh-foreground: #e2eae5; /* cool-grey-100 */
+      --oh-muted: #93a299; /* cool-grey-400 */
+      --oh-text-dim: #87978d; /* cool-grey-500 */
+      --oh-text-subtle: #87978d;
+      --oh-border: #5e6e65;
+      --oh-border-subtle: #232c27; /* cool-grey-800 */
+      --oh-surface-deep: #050706; /* cool-grey-975 */
+      --oh-color-danger: #ff8272;
     }
 
     html, body {
@@ -83,7 +83,7 @@
     .spinner {
       width: 25px;
       height: 25px;
-      color: #fff;
+      color: #5feb5a;
       animation: spin 1s linear infinite;
       margin-bottom: 14px;
     }
@@ -232,7 +232,7 @@
 <body>
   <div class="container">
     <img class="logo" src="build-resources/icon.png" alt="" draggable="false" />
-    <h1>OpenHands Agent Canvas</h1>
+    <h1>Klas</h1>
     <p class="tagline">AI coding agent interface</p>
     <svg class="spinner" viewBox="0 0 66 66" fill="none" aria-hidden="true"
       xmlns="http://www.w3.org/2000/svg">

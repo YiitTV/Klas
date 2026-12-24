@@ -70,7 +70,20 @@ function whereCommandLookup(command) {
   if (result.status !== 0 || !result.stdout) {
     return null;
   }
-  return result.stdout.split(/\r?\n/).find(Boolean)?.trim() || null;
+  return parseWhereOutput(result.stdout);
+}
+
+/**
+ * First path in `where.exe` output, or null when it cannot be trusted.
+ *
+ * where.exe writes in the console code page, so a profile folder with a
+ * non-ASCII letter (C:\Users\yıldız) decodes to U+FFFD and points nowhere.
+ * Returning null makes the caller spawn the bare name, which Windows finds on
+ * PATH without the round trip.
+ */
+export function parseWhereOutput(stdout) {
+  const match = stdout.split(/\r?\n/).find(Boolean)?.trim();
+  return match && !match.includes("\uFFFD") ? match : null;
 }
 
 /**
