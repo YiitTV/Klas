@@ -1519,9 +1519,13 @@ describe("HomeChatLauncher", () => {
   });
 
   // @spec HL-002 — Dismissing Home's rail removes it and persists the choice.
-  it("renders recommended automations rail by default and hides it when dismissed", async () => {
+  it("shows suggestions only in Automate mode and remembers dismissal", async () => {
     const user = userEvent.setup();
     renderLauncher();
+    expect(
+      screen.queryByTestId("recommended-automations-rail"),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByTestId("home-launcher-mode-automate"));
 
     expect(
       screen.getByTestId("recommended-automations-rail"),
@@ -1543,13 +1547,15 @@ describe("HomeChatLauncher", () => {
   });
 
   // @spec HL-002 — A stored dismissal keeps the rail off Home.
-  it("does not render recommended automations rail when previously dismissed", () => {
+  it("does not render recommended automations rail when previously dismissed", async () => {
+    const user = userEvent.setup();
     window.localStorage.setItem(
       HOME_RECOMMENDED_AUTOMATIONS_DISMISSED_STORAGE_KEY,
       "true",
     );
 
     renderLauncher();
+    await user.click(screen.getByTestId("home-launcher-mode-automate"));
 
     expect(
       screen.queryByTestId("recommended-automations-rail"),

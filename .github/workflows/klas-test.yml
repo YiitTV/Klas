@@ -25,6 +25,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check:defaults
+      - run: node --test scripts/check-klas-local-actions.mjs
       - run: npm run make-i18n && npm run check-translation-completeness
       - run: npm run lint
 

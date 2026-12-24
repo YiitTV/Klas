@@ -73,6 +73,34 @@ afterEach(() => {
 });
 
 describe("chat submission behavior", () => {
+  it.each([
+    ["Oyunu aç", "oyun"],
+    ["/pc ekle test", "ekle test"],
+    ["CMD aç", "cmd"],
+    ["/pc", ""],
+  ])(
+    "keeps the desktop request %s out of the server chat",
+    (message, action) => {
+      const localAction = vi.fn().mockResolvedValue(undefined);
+      const previous = window.desktopShell;
+      window.desktopShell = { localAction };
+      try {
+        const onSubmit = vi.fn();
+        const { result } = renderSubmission({
+          chatInputRef: createChatInput(message).ref,
+          fileInputRef: createFileInput("").ref,
+          smartResize: vi.fn(),
+          onSubmit,
+        });
+        act(() => result.current.handleSubmit());
+        expect(localAction).toHaveBeenCalledWith(action);
+        expect(onSubmit).not.toHaveBeenCalled();
+      } finally {
+        window.desktopShell = previous;
+      }
+    },
+  );
+
   it("keeps a blank draft untouched when there are no attachments", () => {
     setAttachments();
     const chatInput = createChatInput("  \n  ");

@@ -55,13 +55,13 @@ export function writeSidebarOnboardingChecklistDismissed(
 
 export function readSidebarOnboardingChecklistMinimized(): boolean {
   if (typeof window === "undefined") {
-    return false;
+    return true;
   }
 
   return (
     window.localStorage.getItem(
       SIDEBAR_ONBOARDING_CHECKLIST_MINIMIZED_STORAGE_KEY,
-    ) === "true"
+    ) !== "false"
   );
 }
 

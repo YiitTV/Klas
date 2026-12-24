@@ -7,6 +7,7 @@
  */
 
 interface DesktopShellBridge {
+  localAction?: (action: string) => Promise<void>;
   platform?: string;
   isFullScreen?: () => boolean;
   onFullScreenChange?: (cb: (isFullScreen: boolean) => void) => () => void;

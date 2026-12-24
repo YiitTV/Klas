@@ -108,8 +108,9 @@ describe("SidebarOnboardingChecklist", () => {
     __resetActiveStoreForTests();
     window.localStorage.clear();
     window.localStorage.setItem(ONBOARDING_COMPLETED_STORAGE_KEY, "1");
-    window.localStorage.removeItem(
+    window.localStorage.setItem(
       SIDEBAR_ONBOARDING_CHECKLIST_MINIMIZED_STORAGE_KEY,
+      "false",
     );
     window.localStorage.removeItem(
       SIDEBAR_ONBOARDING_CHECKLIST_CUSTOMIZE_EXPLORED_STORAGE_KEY,
@@ -294,6 +295,16 @@ describe("SidebarOnboardingChecklist", () => {
     expect(
       screen.queryByTestId("sidebar-onboarding-checklist"),
     ).not.toBeInTheDocument();
+  });
+
+  it("starts compact until the user chooses to expand the checklist", () => {
+    window.localStorage.removeItem(
+      SIDEBAR_ONBOARDING_CHECKLIST_MINIMIZED_STORAGE_KEY,
+    );
+    renderChecklist();
+    expect(
+      screen.getByTestId("sidebar-onboarding-checklist-toggle"),
+    ).toHaveAttribute("aria-expanded", "false");
   });
 
   it("minimizes and expands with the caret toggle", async () => {

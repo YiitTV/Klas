@@ -10,6 +10,7 @@ describe("HomeHeaderTitle", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "HOME$WHAT_TO_WORK_ON" }),
     ).toBeInTheDocument();
+    expect(screen.getByTestId("home-header-subtitle")).toHaveClass("sr-only");
     expect(screen.getByTestId("home-header-subtitle")).toHaveTextContent(
       "HOME$ENGINEERING_TASKS_SUBHEADER",
     );

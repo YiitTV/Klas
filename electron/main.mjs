@@ -57,6 +57,7 @@ import { spawnSync } from "node:child_process";
 import { isExternalBrowsableUrl, isLoopbackAppUrl } from "./lib/window-url-policy.mjs";
 import { resolveBundledRuntimeDir } from "./lib/bundled-runtime-dir.mjs";
 import { formatStartupFailureSummary } from "./lib/startup-failure-summary.mjs";
+import { createLocalActions } from "./lib/local-actions.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -564,6 +565,19 @@ function isLoadingWinEvent(event) {
     !loadingWin.isDestroyed() &&
     event.sender === loadingWin.webContents
   );
+}
+
+if (process.platform === "win32") {
+  const run = createLocalActions({ app, dialog, shell });
+  ipcMain.handle("klas:local-action", (event, action) => {
+    const win = mainWin;
+    const trusted = () =>
+      win && !win.isDestroyed() && win.isFocused() &&
+      event.sender === win.webContents &&
+      event.senderFrame === win.webContents.mainFrame &&
+      event.senderFrame?.url.startsWith("http://localhost:8000/");
+    if (trusted()) return run(win, action, trusted);
+  });
 }
 
 ipcMain.handle("boot-log:set-expanded", (event, expanded) => {

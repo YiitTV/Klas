@@ -194,6 +194,8 @@ export function HomeChatLauncher() {
   // Block sending entirely when there's no usable LLM; the banner above the
   // launcher (rendered by the home route) explains it and offers setup.
   const llmBlocked = !isLlmConfigLoading && !isLlmConfigured;
+  const canRunLocalActions =
+    typeof window !== "undefined" && !!window.desktopShell?.localAction;
   const {
     images,
     files,
@@ -354,10 +356,10 @@ export function HomeChatLauncher() {
       if (trimmed) restoreMessageToInputIfEmpty(message);
     };
 
-    // Safety net: the input is disabled when there's no usable LLM, but never
-    // create a conversation that can't run (it would fail with a cryptic
-    // API-key error on the first turn).
+    // Windows keeps the composer usable for local actions without an LLM.
     if (llmBlocked) {
+      if (canRunLocalActions)
+        toast.error(t(I18nKey.HOME$LLM_NOT_CONFIGURED_MESSAGE));
       restoreDraft();
       return;
     }
@@ -798,7 +800,11 @@ export function HomeChatLauncher() {
           <CustomChatInput
             onSubmit={handleSubmitWithModelGuard}
             onFilesPaste={handleUpload}
-            disabled={isCreating || llmBlocked || !!activeLaunch}
+            disabled={
+              isCreating ||
+              (llmBlocked && !canRunLocalActions) ||
+              !!activeLaunch
+            }
             // Same gates as the former Plugins chip, so Plugins stays
             // reachable while a missing model config blocks sending.
             plusMenuActions={
@@ -931,12 +937,12 @@ export function HomeChatLauncher() {
 
         <div
           className={cn(
-            "mt-8 flex w-full flex-col gap-8",
+            "mt-4 flex w-full flex-col gap-6",
             activeLaunch && "hidden",
           )}
         >
           {/* @spec HL-002 — Only Home's rail is dismissible; dismissal unmounts it, inset included */}
-          {!isRecommendedAutomationsDismissed && (
+          {isAutomateMode && !isRecommendedAutomationsDismissed && (
             <RecommendedAutomationsLauncher
               variant="rail"
               dismissible

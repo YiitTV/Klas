@@ -7,7 +7,7 @@ Klas, [OpenHands Agent Canvas](https://github.com/OpenHands/OpenHands) (MIT) üz
 Gerekenler: Node.js 24+, [uv](https://docs.astral.sh/uv/getting-started/installation/), Git.
 
 ```powershell
-git clone https://github.com/YiitTV/Klas.git
+git clone --branch klas-uyarlama https://github.com/YiitTV/Klas.git
 cd Klas
 npm ci
 npm run build
@@ -32,6 +32,25 @@ Tarayıcıda `http://localhost:8000` adresini açın. İlk açılış, Python pa
 - 9Router'ın varsayılan parolası `123456`'dır. Sunucuda ilk açılıştan önce `INITIAL_PASSWORD` ve `REQUIRE_API_KEY=true` ayarlayın; 20128 portunu internete açmayın.
 
 ## Sunucuda
+
+Sunucudaki sohbeti Windows uygulamasında kullanmak için **Sunucuları yönet → Sunucu ekle** ile kendi Klas sunucunuza bağlanın. Sohbeti o bağlantıda başlatın. Model sağlayıcısı, 9Router ve çalışma dosyaları da sunucudan erişilebilir olmalı. Masaüstünü kapattığınızda sunucudaki çalışan görev devam edebilir. Sunucu yeniden başlatıldığında yarım kalan bir görevin otomatik sürdürülmesi garanti edilmez.
+
+## Aynı sohbette Windows kısayolları
+
+Windows masaüstü uygulamasında mesaj kutusuna `/pc` yazıp gönderin. Tarayıcı ve Sites sürümlerinde bilgisayar erişimi yoktur. Yerel işlemler sohbet sunucusuna gönderilmez ve sohbet geçmişine kaydedilmez. Ajan bilgisayarı uzaktan yönetemez.
+
+| Mesaj | Bilgisayarda olan |
+| --- | --- |
+| `/pc ekle oyun` | Dosya seçicisinden bir oyun seçin ve kaydı onaylayın. |
+| `Oyunu aç` | Seçtiğiniz oyunun tam yolunu kontrol edip çalıştırın. |
+| `CMD aç` | Komut İstemi penceresi açılır. |
+| `/pc ekle test` | Kendi hazırladığınız .cmd veya .bat dosyasını seçin. |
+| `/pc test` | Kayıtlı dosya onayınızla çalışır. |
+| `/pc sil test` | Yalnızca kısayol kaldırılır. |
+
+Kısayollar bu Windows profilinde saklanır. Her çalıştırmada dosya yolunu ve betiğin güncel içeriğini kontrol edin. Ortak depoda başkalarının değiştirebildiği betikleri bağlamayın. Komut satırına sohbetten bağımsız parametre aktarılamaz. Bilgisayar kapalıyken yerel istekler sıraya alınmaz.
+
+## Sunucu erişimi
 
 [SELF_HOSTING.md](./SELF_HOSTING.md) adımlarını izleyin, `npx @openhands/agent-canvas --public` yerine bu depoda `npm run klas -- --public` çalıştırın. `LOCAL_BACKEND_API_KEY` ekibin ortak giriş anahtarıdır: bu anahtarı bilen herkes sunucuda komut çalıştırabilir.
 

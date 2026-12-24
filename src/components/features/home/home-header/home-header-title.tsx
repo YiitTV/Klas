@@ -10,10 +10,7 @@ export function HomeHeaderTitle() {
       <Typography.H1 leading="normal" className="w-full text-center">
         {t(I18nKey.HOME$WHAT_TO_WORK_ON)}
       </Typography.H1>
-      <p
-        data-testid="home-header-subtitle"
-        className="text-center text-text-tertiary"
-      >
+      <p data-testid="home-header-subtitle" className="sr-only">
         {t(I18nKey.HOME$ENGINEERING_TASKS_SUBHEADER)}
       </p>
     </div>
