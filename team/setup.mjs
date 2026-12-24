@@ -25,7 +25,7 @@ export function deployment(domain, count) {
       environment: { KLAS_DOMAIN: domain, KLAS_KEYS: JSON.stringify(keys) },
       volumes: [
         "accounts:/data",
-        ...["server", "accounts", "pages"].map(
+        ...["server", "accounts", "pages", "board", "plan", "weekly"].map(
           (name) => `../${name}.mjs:/app/${name}.mjs:ro`,
         ),
       ],

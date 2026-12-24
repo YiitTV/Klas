@@ -1,4 +1,8 @@
 import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
+import { board, boardStyles, devices, nav, report } from "./board.mjs";
+import { brief, week } from "./plan.mjs";
+import { usage } from "./weekly.mjs";
 import { pathToFileURL } from "node:url";
 import { accounts, lifetime } from "./accounts.mjs";
 import { page, login, dashboard, history, esc } from "./pages.mjs";
@@ -15,14 +19,14 @@ export function gateway({ db, domain, keys, request = fetch }) {
     const host = req.headers.host;
     const slot = hosts.indexOf(host);
     const admin = slot === 0;
+    const nonce = randomBytes(18).toString("base64");
     const origin = "https://" + host;
     const send = (status, body = "", headers = {}) => {
       res.writeHead(status, {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
         "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy":
-          "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
+        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'`,
         "X-Content-Type-Options": "nosniff",
         ...headers,
       });
@@ -59,7 +63,7 @@ export function gateway({ db, domain, keys, request = fetch }) {
         let size = 0;
         for await (const chunk of req) {
           size += chunk.length;
-          if (size > 4096) throw new Error("form");
+          if (size > 65536) throw new Error("form");
           parts.push(chunk);
         }
         return new URLSearchParams(Buffer.concat(parts).toString());
@@ -71,6 +75,7 @@ export function gateway({ db, domain, keys, request = fetch }) {
           form.get("name"),
           form.get("password"),
           form.get("code")?.trim(),
+          req.headers["user-agent"],
         );
         if (!token) return send(401, login(admin, true));
         if (user) db.logout(id);
@@ -79,6 +84,76 @@ export function gateway({ db, domain, keys, request = fetch }) {
         });
       }
       if (!user) return send(401, login(admin));
+      const view = (html) =>
+        page("Ekip", html, user).replace("</style>", boardStyles + "</style>");
+      const members = db.list().filter((m) => m.active);
+      if (path === "/hesap/plan") {
+        if (!post)
+          return send(200, view(board(db.plan(), slot, members, query)));
+        const form = Object.fromEntries(await body());
+        if (!admin && form.op !== "status") return send(403);
+        try {
+          const project = db.update(slot, form);
+          return redirect("/hesap/plan?proje=" + project);
+        } catch (error) {
+          const detail = error.code ? "İşlem tamamlanamadı." : error.message;
+          return send(
+            400,
+            view(
+              nav(slot, "plan") +
+                `<p role="alert">${esc(detail)}</p><a href="/hesap/plan">Plana dön</a>`,
+            ),
+          );
+        }
+      }
+      if (!post && path === "/hesap/taslak") {
+        if (admin) return send(403);
+        const data = db.plan();
+        const project = data.projects.find(
+          (p) => String(p.id) === query.get("proje"),
+        );
+        const task = data.tasks.find(
+          (t) =>
+            String(t.id) === query.get("gorev") && t.project === project?.id,
+        );
+        if (!project || (!task && query.get("gorev"))) return send(404);
+        return send(
+          200,
+          view(
+            nav(slot, "plan") +
+              `<section class="klas-plan"><h1>Sohbet taslağı</h1>
+        <p>Proje bilgilerini gözden geçirin. Mesaj otomatik gönderilmez.</p>
+        <textarea id="draft" rows="14" aria-label="İlk mesaj">${esc(brief(project, task))}</textarea>
+        <button id="open">Yeni sohbette aç</button><p role="status" id="notice"></p></section>
+        <script nonce="${nonce}">document.getElementById("open").onclick=()=>{
+          const key="oh:home-prompt-draft";
+          try {
+            const old=sessionStorage.getItem(key);
+            if(old && !confirm("Mevcut taslağın sonuna proje bilgileri eklensin mi?"))return;
+            sessionStorage.setItem(key,(old?old+"\\n\\n":"")+document.getElementById("draft").value);
+            location.assign("/canvas/");
+          }catch{document.getElementById("notice").textContent="Taslak kaydedilemedi. Metni kopyalayın."}
+        }</script>`,
+          ),
+        );
+      }
+      if (path === "/hesap/cihaz") {
+        if (post) {
+          if (!db.revoke(slot, (await body()).get("ref"), id)) return send(403);
+          return redirect("/hesap/cihaz");
+        }
+        return send(200, view(devices(slot, db.devices(slot, id))));
+      }
+      if (!post && path === "/hesap/hafta") {
+        const previous = query.get("onceki") === "1";
+        const range = week(Date.now(), previous);
+        const rows = await Promise.all(
+          members
+            .filter((m) => admin || m.slot === slot)
+            .map((m) => usage(m, keys[m.slot - 1], range, request)),
+        );
+        return send(200, view(report(slot, range, rows, db.plan(), previous)));
+      }
       if (post && path === "/hesap/cikis") {
         db.logout(id);
         return redirect("/hesap", {
@@ -89,12 +164,11 @@ export function gateway({ db, domain, keys, request = fetch }) {
       if (!post && ["/", "/hesap", "/hesap/"].includes(path)) {
         return send(
           200,
-          page(
-            "Hesap",
-            admin
-              ? dashboard(db.list())
-              : '<h1>Hesabım</h1><a class="button" href="/canvas/">Sohbetleri aç</a>',
-            user,
+          view(
+            nav(slot) +
+              (admin
+                ? dashboard(db.list())
+                : '<h1>Hesabım</h1><a class="button" href="/canvas/">Sohbetleri aç</a>'),
           ),
         );
       }
@@ -107,7 +181,7 @@ export function gateway({ db, domain, keys, request = fetch }) {
           : "<p>Kullanıcı adı alınmış, geçersiz veya kontenjan dolu. Küçük Latin harfiyle başlayın ve 3–32 karakter kullanın.</p>";
         return send(
           invite ? 201 : 400,
-          page("Davet", dashboard(db.list(), detail), user),
+          view(nav(slot) + dashboard(db.list(), detail)),
         );
       }
       if (!post && path === "/hesap/sohbetler") {

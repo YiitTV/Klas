@@ -152,6 +152,45 @@ test("owner activation, isolated sessions, read-only admin history and logout", 
   );
   assert.equal((await call("admin", history, admin.cookie, {})).status, 404);
   assert.equal(calls.length, 0);
+  const plan = "/hesap/plan";
+  const create = {
+    op: "new",
+    name: "Deneme",
+    goal: "Proje verisi",
+    sources: "README.md",
+  };
+  assert.equal((await call("u1", plan, ada.cookie, create)).status, 403);
+  assert.equal((await call("admin", plan, admin.cookie, create)).status, 303);
+  assert.equal(
+    (
+      await call("admin", plan, admin.cookie, {
+        op: "add",
+        project: 1,
+        owner: 1,
+        title: "Test yaz",
+      })
+    ).status,
+    303,
+  );
+  const change = { op: "status", project: 1, task: 1, stage: 1, version: 1 };
+  assert.equal((await call("u2", plan, can.cookie, change)).status, 400);
+  assert.equal((await call("u1", plan, ada.cookie, change)).status, 303);
+  const draft = await call("u1", "/hesap/taslak?proje=1&gorev=1", ada.cookie);
+  assert.match(draft.body, /Proje verisi/);
+  assert.match(draft.body, /Test yaz/);
+  assert.match(draft.body, /oh:home-prompt-draft/);
+  const extra = await login("u1", "ada");
+  const devices = await call("u1", "/hesap/cihaz", ada.cookie);
+  const ref = devices.body.match(/name="ref" value="([\w-]+)"/)[1];
+  assert.equal(
+    (await call("u2", "/hesap/cihaz", can.cookie, { ref })).status,
+    403,
+  );
+  assert.equal(
+    (await call("u1", "/hesap/cihaz", ada.cookie, { ref })).status,
+    303,
+  );
+  assert.equal((await call("u1", "/internal-check", extra.cookie)).status, 303);
   assert.match(
     (await call("admin", history, admin.cookie)).body,
     /&lt;script&gt;title/,
@@ -166,6 +205,18 @@ test("owner activation, isolated sessions, read-only admin history and logout", 
     "http://agent2:8000/api/conversations/abc/events/search?limit=50&page_id=older",
     "second",
   ]);
+  calls.length = 0;
+  const own = await call("u1", "/hesap/hafta", ada.cookie);
+  assert.equal(own.status, 200);
+  assert.match(own.body, /Haftalık özet/);
+  assert.ok(
+    calls.length &&
+      calls.every(([url]) => url.startsWith("http://agent1:8000/")),
+  );
+  const overview = await call("admin", "/hesap/hafta", admin.cookie);
+  assert.match(overview.body, /<h2>ada<\/h2>/);
+  assert.match(overview.body, /<h2>can<\/h2>/);
+  assert.doesNotMatch(overview.body, /&lt;script&gt;message/);
   assert.equal((await call("u1", "/hesap/cikis", ada.cookie, {})).status, 303);
   assert.equal((await call("u1", "/internal-check", ada.cookie)).status, 303);
   assert.equal((await login("u1", "ada")).status, 303);

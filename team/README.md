@@ -22,6 +22,18 @@ Son komut ilk yönetici kodunu yalnızca terminale yazar. Yönetici etkinleşmed
 3. Üye, kendi adresinden **Hesabım** ile çıkış yapar. Oturum süresi sekiz saattir. Açık WebSocket bağlantıları beş dakikaya kadar sürebilir. Oturum kapanması sunucudaki görevi sonlandırmaz.
 4. Yönetici **Sohbetleri gör** ile üye seçer. Liste ve mesaj geçmişi sayfalanır.
 
+## Projeler ve haftalık özet
+
+**Hesabım → Projeler** sayfasında yönetici proje amacını, doğrulanmış kararları ve referans dosyalarını kaydeder. Paylaşılan plan ve görev notları bütün üyelerce okunabilir. Özel sohbetler plana kopyalanmaz. Yönetici görev dağıtır, sorumlu üye veya yönetici durumu ve notu günceller. Bekleyen işlerde neden belirtilir.
+
+Üye, proje veya görev altındaki **Ajanın göreceği bilgiler → Sohbete taşı** ile güncel proje notlarını ilk mesaj olarak hazırlar. Taslak düzenlenebilir ve kendiliğinden gönderilmez. Bu işlem dosyaları yüklemez. Önceden açılmış veya plan dışında başlatılmış sohbetler değişmez.
+
+**Haftalık özet** İstanbul saatinde pazartesi başlar. Yönetici tüm üyeleri, üyeler yalnızca kendi verilerini görür. Mevcut sohbet geçmişinden kullanıcı mesajları, ajan yanıtları, aktif sohbetler ve günler hesaplanır. Son durumu tamamlanmış görevler bitiş haftasına yazılır. Bunlar maliyet veya token sayıları değildir. Üye başına 100 istek ya da 12 saniyelik sınır aşılırsa eksik toplam yerine uyarı gösterilir.
+
+**Cihazlarım** yeni girişlerden itibaren tarayıcı oturumlarını gösterir. Diğer oturumlar kapatılabilir. Önceki sürümün açık oturumları süreleri dolana kadar listelenmeyebilir.
+
+Mevcut kurulumları güncellerken `team/runtime/compose.json` içindeki accounts servisinin salt okunur dosya bağlamalarına board.mjs, plan.mjs ve weekly.mjs dosyalarını server.mjs ile aynı biçimde ekleyin. Anahtarları ve birimleri koruyun.
+
 ## İşletim
 
 - Her üye için ayrı ağ, kalıcı proje ve ayar dizinleri, erişim anahtarı ve ajan süreci oluşturulur. Docker soketi paylaşılmaz. Yönetici hesabı yalnızca yönetim paneline girer. Yönetici kod yazmak isterse ayrı bir üye hesabı açabilir.

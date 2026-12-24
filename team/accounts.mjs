@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, createHash, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import { change, emptyPlan } from "./plan.mjs";
 
 export const lifetime = 8 * 3600;
 const secret = () => randomBytes(32).toString("base64url");
@@ -26,7 +27,15 @@ export function accounts(file, capacity, now = Date.now) {
     CREATE TABLE IF NOT EXISTS sessions (
       id TEXT PRIMARY KEY, slot INTEGER NOT NULL REFERENCES users(slot), expires INTEGER NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS team_plan (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS devices (
+      ref TEXT PRIMARY KEY, session TEXT UNIQUE REFERENCES sessions(id) ON DELETE CASCADE, label TEXT NOT NULL
+    ) STRICT;
   `);
+  const plan = () =>
+    JSON.parse(
+      db.prepare("SELECT data FROM team_plan WHERE id=1").get()?.data ?? "null",
+    ) ?? emptyPlan();
   const bySlot = db.prepare("SELECT * FROM users WHERE slot=?");
   const list = db.prepare(
     "SELECT slot,name,password IS NOT NULL AS active FROM users WHERE slot>0 ORDER BY slot",
@@ -43,6 +52,36 @@ export function accounts(file, capacity, now = Date.now) {
   const attempts = new Map();
   let hashing = false;
   return {
+    plan,
+    update(slot, form) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const data = plan();
+        const project = change(data, slot, list.all(), form, now());
+        db.prepare("INSERT OR REPLACE INTO team_plan VALUES(1,?)").run(
+          JSON.stringify(data),
+        );
+        db.exec("COMMIT");
+        return project;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    devices(slot, id) {
+      return db
+        .prepare(
+          "SELECT ref,label,expires,session=? AS current FROM devices JOIN sessions ON sessions.id=devices.session WHERE slot=? AND expires>? ORDER BY expires DESC",
+        )
+        .all(digest(id), slot, now());
+    },
+    revoke(slot, ref, id) {
+      return db
+        .prepare(
+          "DELETE FROM sessions WHERE slot=? AND id<>? AND id=(SELECT session FROM devices WHERE ref=?)",
+        )
+        .run(slot, digest(id), ref).changes;
+    },
     bootstrap() {
       const owner = bySlot.get(0);
       if (!owner) return token(0, "admin");
@@ -75,7 +114,7 @@ export function accounts(file, capacity, now = Date.now) {
       if (slot > capacity) return null;
       return { slot, code: token(slot, name) };
     },
-    async authenticate(slot, name, password, code) {
+    async authenticate(slot, name, password, code, agent = "") {
       const row = bySlot.get(slot);
       if (
         !row ||
@@ -117,6 +156,17 @@ export function accounts(file, capacity, now = Date.now) {
           digest(id),
           slot,
           now() + lifetime * 1000,
+        );
+        const platform =
+          /Android|iPhone|iPad|Windows|Macintosh|Linux/i.exec(agent)?.[0] ??
+          "Cihaz";
+        const browser = /Edg\//.test(agent)
+          ? "Edge"
+          : (/Firefox|Chrome|Safari/i.exec(agent)?.[0] ?? "Tarayıcı");
+        db.prepare("INSERT INTO devices VALUES (?,?,?)").run(
+          secret(),
+          digest(id),
+          platform + " · " + browser,
         );
         return id;
       } finally {
