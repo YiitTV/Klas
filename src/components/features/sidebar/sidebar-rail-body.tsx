@@ -13,9 +13,9 @@ import { NavigationLink } from "#/components/shared/navigation-link";
 import { getLockedCloudHost } from "#/api/agent-server-config";
 import {
   automationListPath,
-  getInterfaceCopy,
   hasAutomationInterface,
 } from "#/manifests/automation-interface";
+import { automationNavLabel } from "#/components/features/automations/automation-nav-label";
 import {
   CUSTOMIZE_PATH,
   usePinnedHomeRoute,
@@ -325,7 +325,7 @@ export function SidebarRailBody({
             {hasAutomationInterface() && (
               <SidebarNavLink
                 to={automationListPath()}
-                label={getInterfaceCopy().sidebarLabel}
+                label={automationNavLabel(t(I18nKey.AUTOMATE$SECTION_TITLE))}
                 testId="sidebar-automations-link"
                 collapsed={collapsed}
                 forceInactive={inFactoryFlow}

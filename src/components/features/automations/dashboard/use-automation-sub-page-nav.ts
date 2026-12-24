@@ -1,9 +1,9 @@
 import { MANIFEST_ICON_BY_SLUG } from "#/components/features/manifest/manifest-icons";
 import type { SubPageNavItem } from "#/components/features/manifest/manifest-subpage-layout";
-import {
-  getInterfaceCopy,
-  getSubPagesSpec,
-} from "#/manifests/automation-interface";
+import { useTranslation } from "react-i18next";
+import { I18nKey } from "#/i18n/declaration";
+import { getSubPagesSpec } from "#/manifests/automation-interface";
+import { automationNavLabel } from "../automation-nav-label";
 
 export interface AutomationSubPageNav {
   heading: string;
@@ -15,11 +15,12 @@ export interface AutomationSubPageNav {
  * manifest declares none.
  */
 export function useAutomationSubPageNav(): AutomationSubPageNav | null {
+  const { t } = useTranslation("openhands");
   const spec = getSubPagesSpec();
   if (!spec) return null;
 
   return {
-    heading: getInterfaceCopy().sidebarLabel,
+    heading: automationNavLabel(t(I18nKey.AUTOMATE$SECTION_TITLE)),
     items: spec.map((item) => ({
       to: item.to,
       label: item.label,
