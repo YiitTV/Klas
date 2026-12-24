@@ -1,6 +1,7 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { Cpu } from "lucide-react";
+import { Cpu, Monitor } from "lucide-react";
+import { displayErrorToast } from "#/utils/custom-toast-handlers";
 import { AgentStatus } from "#/components/features/controls/agent-status";
 import { ChangeAgentButton } from "../change-agent-button";
 import { ChatInputAgentModelPicker } from "./chat-input-agent-model-picker";
@@ -88,6 +89,23 @@ export function ChatInputActions({
   plusMenuActions,
 }: ChatInputActionsProps) {
   const { t } = useTranslation("openhands");
+  const localAction =
+    typeof window !== "undefined" && window.desktopShell?.localAction;
+  const actions = localAction
+    ? [
+        ...(plusMenuActions ?? []),
+        {
+          testId: "klas-desktop-actions",
+          icon: <Monitor className="size-4" aria-hidden />,
+          label: t(I18nKey.KLAS$LOCAL_ACTIONS),
+          onClick: () => {
+            void localAction("").catch(() =>
+              displayErrorToast(t(I18nKey.STATUS$ERROR)),
+            );
+          },
+        },
+      ]
+    : plusMenuActions;
   const isComposerDockedMinimal = useComposerDockedMinimal();
   const unifiedPauseMutation = useUnifiedPauseConversation();
   const pauseConversationMutation = usePauseConversation();
@@ -547,7 +565,7 @@ export function ChatInputActions({
             <ChatAddFileButton
               disabled={disabled}
               handleFileIconClick={onAddFileClick}
-              extraActions={plusMenuActions}
+              extraActions={actions}
             />
           </div>
           {showChangeAgentButton && (

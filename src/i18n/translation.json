@@ -1,4 +1,22 @@
 {
+  "KLAS$LOCAL_ACTIONS": {
+    "en": "Computer shortcuts",
+    "ja": "PC のショートカット",
+    "zh-CN": "电脑快捷方式",
+    "zh-TW": "電腦捷徑",
+    "ko-KR": "컴퓨터 바로 가기",
+    "no": "Snarveier på datamaskinen",
+    "it": "Collegamenti del computer",
+    "pt": "Atalhos do computador",
+    "es": "Accesos directos del equipo",
+    "ar": "اختصارات الكمبيوتر",
+    "fr": "Raccourcis de l’ordinateur",
+    "tr": "Bilgisayar kısayolları",
+    "de": "Computerverknüpfungen",
+    "uk": "Ярлики комп’ютера",
+    "ca": "Dreceres de l’ordinador",
+    "id": "Pintasan komputer"
+  },
   "KLAS$LOCAL_ONLY": {
     "en": "Use /pc in the Windows app without attachments.",
     "ja": "Windows アプリで添付ファイルなしで /pc を使用してください。",
