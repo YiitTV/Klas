@@ -48,6 +48,7 @@ vi.mock("#/hooks/mutation/use-save-settings", () => ({
 }));
 
 vi.mock("#/services/telemetry", () => ({
+  isTelemetryBuildEnabled: () => true,
   setTelemetryConsent: (...args: unknown[]) => setTelemetryConsentMock(...args),
 }));
 

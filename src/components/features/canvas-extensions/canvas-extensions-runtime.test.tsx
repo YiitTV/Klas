@@ -153,13 +153,13 @@ describe("CanvasExtensionsRuntimeProvider", () => {
   });
 
   it.each([
-    ["/extensions/demo-extension/dashboard", "Dashboard | OpenHands"],
-    ["/extensions/demo-extension/dashboard/nested", "Dashboard | OpenHands"],
-    ["/extensions/demo-extension/dashboard-other", "OpenHands"],
-    ["/extensions/demo-extension/DASHBOARD", "OpenHands"],
-    ["/extensions/demo-extension/%64ashboard", "Dashboard | OpenHands"],
-    ["/extensions/other/dashboard", "OpenHands"],
-    ["/", "OpenHands"],
+    ["/extensions/demo-extension/dashboard", "Dashboard | Klas"],
+    ["/extensions/demo-extension/dashboard/nested", "Dashboard | Klas"],
+    ["/extensions/demo-extension/dashboard-other", "Klas"],
+    ["/extensions/demo-extension/DASHBOARD", "Klas"],
+    ["/extensions/demo-extension/%64ashboard", "Dashboard | Klas"],
+    ["/extensions/other/dashboard", "Klas"],
+    ["/", "Klas"],
   ])("sets the browser title for %s", async (path, expectedTitle) => {
     renderRuntime(
       async () => ({
@@ -176,7 +176,7 @@ describe("CanvasExtensionsRuntimeProvider", () => {
       expect(screen.getByTestId("page-count")).toHaveTextContent("1"),
     );
     expect(screen.getByTestId("app-title").textContent).toBe(expectedTitle);
-    if (expectedTitle === "Dashboard | OpenHands") {
+    if (expectedTitle === "Dashboard | Klas") {
       expect(await screen.findByText("Dashboard mounted")).toBeInTheDocument();
     } else {
       expect(screen.queryByText("Dashboard mounted")).not.toBeInTheDocument();
