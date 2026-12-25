@@ -5,7 +5,8 @@ import { modelClient, nvidiaEndpoint, nvidiaModel } from "./model.mjs";
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, verify } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { agentEnvironment, startLocal } from "./local.mjs";
 import { once } from "node:events";
@@ -13,6 +14,302 @@ import { accounts, lifetime } from "./accounts.mjs";
 import { gateway } from "./server.mjs";
 import { deployment } from "./setup.mjs";
 import { github } from "./github.mjs";
+import { appJwt, githubApp } from "./github-app.mjs";
+import { gitGateway, gitPassword, inspectPush } from "./git-gateway.mjs";
+import { projectService } from "./projects.mjs";
+import { workspaceCommand } from "./workspace.mjs";
+
+test("GitHub App signs bounded grants, renews repo-scoped tokens and rejects public repos", async () => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+  });
+  let now = Date.UTC(2026, 11, 25);
+  const [header, payload, signature] = appJwt("42", privateKey, now).split(".");
+  assert.ok(
+    verify(
+      "RSA-SHA256",
+      Buffer.from(header + "." + payload),
+      publicKey,
+      Buffer.from(signature, "base64url"),
+    ),
+  );
+  const claims = JSON.parse(Buffer.from(payload, "base64url"));
+  assert.equal(claims.iss, "42");
+  assert.equal(claims.exp - claims.iat, 540);
+  let minted = 0;
+  let isPrivate = true;
+  const app = githubApp(
+    { KLAS_GITHUB_APP_ID: "42", KLAS_GITHUB_PRIVATE_KEY_FILE: "mock.pem" },
+    async (url, options) => {
+      assert.equal(options.redirect, "error");
+      assert.ok(options.signal instanceof AbortSignal);
+      assert.match(
+        options.headers["X-GitHub-Api-Version"],
+        /^\d{4}-\d{2}-\d{2}$/,
+      );
+      if (url.endsWith("/installation")) return Response.json({ id: 8 });
+      if (url.endsWith("/access_tokens")) {
+        assert.deepEqual(JSON.parse(options.body), {
+          repository_ids: [99],
+          permissions: {
+            contents: "write",
+            pull_requests: "write",
+            metadata: "read",
+          },
+        });
+        return Response.json({
+          token: "mock_installation_" + ++minted,
+          expires_at: new Date(now + 3600000).toISOString(),
+        });
+      }
+      return Response.json({
+        id: 99,
+        full_name: "org/private",
+        private: isPrivate,
+        visibility: isPrivate ? "private" : "public",
+        default_branch: "main",
+      });
+    },
+    () => now,
+    () => privateKey,
+  );
+  const repo = { repo_id: 99, full_name: "org/private" };
+  assert.equal((await app.verify(repo)).default_branch, "main");
+  assert.equal(await app.token(repo), "mock_installation_1");
+  now += 55 * 60000;
+  assert.equal(await app.token(repo), "mock_installation_2");
+  isPrivate = false;
+  await assert.rejects(app.verify(repo), /gizli/);
+});
+
+const zeroGit = "0".repeat(40),
+  nextGit = "a".repeat(40);
+function pushPacket(
+  ref = "refs/heads/klas/u1",
+  to = nextGit,
+  capabilities = "report-status",
+  end = "0000PACK",
+) {
+  const contents = Buffer.from(
+    zeroGit + " " + to + " " + ref + "\0" + capabilities + "\n",
+  );
+  return Buffer.concat([
+    Buffer.from((contents.length + 4).toString(16).padStart(4, "0")),
+    contents,
+    Buffer.from(end),
+  ]);
+}
+test("Git receive-pack validates split pkt-lines without changing bytes", async () => {
+  async function* bytes(packet) {
+    for (const byte of packet) yield Buffer.from([byte]);
+  }
+  const packet = pushPacket();
+  const iterator = bytes(packet);
+  const result = await inspectPush(iterator, 1);
+  const tail = [];
+  for await (const chunk of iterator) tail.push(chunk);
+  assert.deepEqual(Buffer.concat([...result.buffered, ...tail]), packet);
+  assert.equal(result.old, zeroGit);
+  for (const invalid of [
+    pushPacket("refs/heads/main"),
+    pushPacket("refs/heads/klas/u2"),
+    pushPacket(undefined, zeroGit),
+    pushPacket(undefined, undefined, "report-status push-options"),
+    pushPacket(undefined, undefined, "push-cert=nonce"),
+    pushPacket(undefined, undefined, undefined, "0010not-a-flush"),
+    Buffer.from("xxxxmalformed"),
+  ])
+    await assert.rejects(inspectPush(bytes(invalid), 1));
+});
+
+test("internal Git gateway checks member and project, rejects gzip, and keeps the installation token upstream", async (t) => {
+  let enabled = true;
+  const repo = {
+    project_id: 1,
+    repo_id: 99,
+    full_name: "org/private",
+    default_branch: "main",
+  };
+  const secret = "mock_installation_secret";
+  const received = [];
+  const db = {
+    modelAllowed: () => enabled,
+    projectRepo: (id) => (id === 1 ? repo : null),
+  };
+  const app = {
+    configured: true,
+    token: async () => secret,
+    verify: async () => repo,
+    tip: async () => null,
+  };
+  const server = createServer(
+    gitGateway({
+      db,
+      keys: ["agent-key"],
+      app,
+      request: async (url, options) => {
+        const chunks = [];
+        if (options.body)
+          for await (const chunk of options.body) chunks.push(chunk);
+        received.push({
+          url,
+          body: Buffer.concat(chunks),
+          auth: options.headers.Authorization,
+        });
+        return new Response("0000", { headers: { "X-Leak": secret } });
+      },
+    }),
+  );
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const basic = (password) =>
+    "Basic " + Buffer.from("klas:" + password).toString("base64");
+  const call = (
+    id = 1,
+    { auth = basic(gitPassword("agent-key")), encoding } = {},
+  ) =>
+    fetch(
+      "http://127.0.0.1:" +
+        server.address().port +
+        "/git/" +
+        id +
+        ".git/git-receive-pack",
+      {
+        method: "POST",
+        body: pushPacket(),
+        headers: {
+          Authorization: auth,
+          "Content-Type": "application/x-git-receive-pack-request",
+          ...(encoding ? { "Content-Encoding": encoding } : {}),
+        },
+      },
+    );
+  assert.equal((await call(1, { auth: basic("0".repeat(64)) })).status, 401);
+  enabled = false;
+  assert.equal((await call()).status, 403);
+  enabled = true;
+  assert.equal((await call(2)).status, 404);
+  assert.equal((await call(1, { encoding: "gzip" })).status, 415);
+  const accepted = await call();
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.headers.get("X-Leak"), null);
+  assert.equal(await accepted.text(), "0000");
+  assert.equal(received.length, 1);
+  assert.equal(
+    received[0].url,
+    "https://github.com/org/private.git/git-receive-pack",
+  );
+  assert.ok(
+    Buffer.from(received[0].auth.split(" ")[1], "base64")
+      .toString()
+      .endsWith(secret),
+  );
+  assert.deepEqual(received[0].body, pushPacket());
+});
+
+test("workspace commands exclude credential literals and skip secret or oversized files", async (t) => {
+  const python = process.platform === "win32" ? "python" : "python3";
+  try {
+    execFileSync(python, ["--version"]);
+  } catch {
+    t.skip("Python is required to inspect the workspace helper");
+    return;
+  }
+  let source;
+  await workspaceCommand({
+    agentUrl: "http://agent1:8000",
+    key: "agent-key",
+    project: 1,
+    slot: 1,
+    local: false,
+    repo: {
+      repo_id: 99,
+      default_branch: "main",
+      name: "' ; touch INJECTION #",
+    },
+    user: { github_id: 42, login: "ada" },
+    base: "http://accounts:8090",
+    op: "save",
+    time: Date.now(),
+    request: async (url, options) => {
+      assert.equal(url.pathname, "/api/bash/execute_bash_command");
+      const { command } = JSON.parse(options.body);
+      assert.doesNotMatch(
+        command,
+        /agent-key|mock_installation_secret|INJECTION/,
+      );
+      source = command.split("\n").slice(1, -1).join("\n");
+      return Response.json({ exit_code: 0, stdout: '{"skipped":[]}' });
+    },
+  });
+  const probe =
+    source.slice(0, source.lastIndexOf("try:\n    result=run()")) +
+    `
+with tempfile.TemporaryDirectory() as directory:
+    parent = Path(directory)
+    big = parent / "big.dat"
+    with big.open("wb") as file:
+        file.truncate(50 * 1024 * 1024 + 1)
+    for name in (".env.local", "nested/private.PEM", "id_rsa", "credentials-prod.json", "token.key", "big.dat"):
+        assert hidden(name, parent / name), name
+    assert not hidden("README.md", parent / "README.md")
+`;
+  execFileSync(python, ["-c", probe]);
+});
+
+test("only a manager can merge, and the reviewed SHA must still be current", async () => {
+  const db = accounts(":memory:", 1, Date.now, {});
+  try {
+    const project = db.update(0, {
+      op: "new",
+      name: "Demo",
+      goal: "Git projesi",
+    });
+    db.connectRepo(project, {
+      repo_id: 99,
+      full_name: "org/private",
+      default_branch: "main",
+    });
+    db.invite({ id: 42, login: "ada" });
+    db.open(1, "", 42);
+    db.trackWorkspace(project, 1);
+    db.opened(project, 1);
+    db.propose(project, 1, 11);
+    let current = nextGit;
+    const merges = [];
+    const app = {
+      configured: true,
+      pull: async () => ({
+        number: 11,
+        state: "open",
+        head: { repo: { id: 99 }, ref: "klas/u1", sha: current },
+        base: { repo: { id: 99 }, ref: "main" },
+      }),
+      files: async () => [{ filename: "<x>", patch: "<script>" }],
+      merge: async (_repo, number, sha) => merges.push([number, sha]),
+    };
+    const service = projectService({ db, app, keys: [] });
+    const rendered = await service.screen(project, 0, 1);
+    assert.match(rendered, /&lt;script&gt;/);
+    const approve = new URLSearchParams({
+      op: "accept",
+      member: "1",
+      pull: "11",
+      sha: nextGit,
+    });
+    await assert.rejects(service.action(project, 1, approve), /yönetici/);
+    current = "b".repeat(40);
+    await assert.rejects(service.action(project, 0, approve), /Dal değişti/);
+    assert.deepEqual(merges, []);
+    approve.set("sha", current);
+    await service.action(project, 0, approve);
+    assert.deepEqual(merges, [[11, current]]);
+    assert.ok(db.mergeTime(project) > 0);
+  } finally {
+    db.close();
+  }
+});
 import { modelDay, modelGateway, modelToken } from "./llm.mjs";
 import { configureAgentModel } from "./agent-model.mjs";
 

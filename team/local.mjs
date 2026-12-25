@@ -16,6 +16,9 @@ import { accounts } from "./accounts.mjs";
 import { gateway, scheduleBots, sessionId } from "./server.mjs";
 import { agentModelSetup } from "./agent-model.mjs";
 import { modelGateway } from "./llm.mjs";
+import { githubApp } from "./github-app.mjs";
+import { gitGateway } from "./git-gateway.mjs";
+import { projectService } from "./projects.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const agentTarget = "http://127.0.0.1:8000";
@@ -25,6 +28,11 @@ KLAS_GITHUB_CLIENT_ID=
 KLAS_GITHUB_CLIENT_SECRET=
 KLAS_GITHUB_CLIENT_SECRET_FILE=
 KLAS_ADMIN_GITHUB_ID=
+# GitHub App kurulumu ve sunucuya özel anahtar dosyası.
+KLAS_GITHUB_APP_ID=
+KLAS_GITHUB_PRIVATE_KEY_FILE=
+# Yalnızca yönetici kendi üye hesabıyla bu makinede çalışıyorsa 1 yazılabilir.
+KLAS_YEREL_ANAHTARLI_AJAN=
 
 # NVIDIA Build için sağlayıcıya nvidia yazın ve API anahtarını girin.
 KLAS_BOT_PROVIDER=
@@ -54,6 +62,7 @@ export async function startLocal({
   agentAvailable = () => true,
   env = process.env,
   githubRequest,
+  onLocalTrustLost = () => {},
   emergencyOnly = false,
 } = {}) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -80,9 +89,24 @@ export async function startLocal({
   const db = accounts(join(dir, "klas.sqlite"), 1, Date.now, config);
   // A same-user agent can read local secret files even with a filtered environment.
   const providerSecretPresent = Boolean(
-    config.KLAS_BOT_KEY || config.KLAS_BOT_KEY_FILE,
+    config.KLAS_BOT_KEY ||
+    config.KLAS_BOT_KEY_FILE ||
+    config.KLAS_GITHUB_PRIVATE_KEY_FILE,
   );
-  const models = modelGateway({ db, keys: [key], env: config });
+  const memberIdentity = db.workspaceIdentity(1);
+  const trustedOverride =
+    providerSecretPresent &&
+    fileEnv.KLAS_YEREL_ANAHTARLI_AJAN === "1" &&
+    /^\d+$/.test(config.KLAS_ADMIN_GITHUB_ID || "") &&
+    memberIdentity?.github_id === Number(config.KLAS_ADMIN_GITHUB_ID);
+  const agentBlocked = providerSecretPresent && !trustedOverride;
+  const app = githubApp(config);
+  const models = modelGateway({
+    db,
+    keys: [key],
+    env: config,
+    git: gitGateway({ db, keys: [key], app }),
+  });
   const modelSockets = new Set();
   models.on("connection", (socket) => {
     modelSockets.add(socket);
@@ -197,15 +221,26 @@ export async function startLocal({
   const domain = "localhost:" + server.address().port;
   admin = "admin." + domain;
   member = "u1." + domain;
+  const internal = "http://127.0.0.1:" + models.address().port;
+  const projects = projectService({
+    db,
+    app,
+    keys: [key],
+    agentUrl: () => target,
+    base: internal,
+    local: true,
+    canWork: () => !agentBlocked && agentAvailable(),
+  });
+  if (!agentBlocked) projects.schedule();
   const profiles = agentModelSetup({
     db,
     keys: [key],
     env: config,
     agentUrl: () => target,
-    baseUrl: "http://127.0.0.1:" + models.address().port + "/v1",
-    canConfigure: () => !providerSecretPresent && agentAvailable(),
+    baseUrl: internal + "/v1",
+    canConfigure: () => !agentBlocked && agentAvailable(),
   });
-  if (!providerSecretPresent && db.modelAllowed(1)) profiles.start(1);
+  if (!agentBlocked && db.modelAllowed(1)) profiles.start(1);
   route = gateway({
     db,
     domain,
@@ -213,15 +248,23 @@ export async function startLocal({
     githubEnv: config,
     modelEnv: config,
     githubRequest,
+    projects,
     scheme: "http",
     home: "/",
     agentUrl: () => target,
     onMemberEnabled(slot) {
-      if (!providerSecretPresent) profiles.start(slot);
+      if (
+        !agentBlocked &&
+        (!trustedOverride ||
+          db.workspaceIdentity(slot)?.github_id ===
+            Number(config.KLAS_ADMIN_GITHUB_ID))
+      )
+        profiles.start(slot);
     },
     onMemberClosed() {
       profiles.stop(1);
       models.abortRequests(1);
+      if (trustedOverride) onLocalTrustLost();
       for (const socket of upgrades) socket.destroy();
     },
   }).listeners("request")[0];
@@ -229,7 +272,8 @@ export async function startLocal({
   let stopping;
   return {
     key,
-    providerSecretPresent,
+    agentBlocked,
+    trustedOverride,
     port: server.address().port,
     close() {
       stopping ??= (async () => {
@@ -237,6 +281,7 @@ export async function startLocal({
         for (const socket of sockets) socket.destroy();
         await closed;
         await profiles.close();
+        await projects.close();
         await closeModels();
         await stopBots();
         db.close();
@@ -283,6 +328,9 @@ async function main() {
     port: Number(process.env.KLAS_LOCAL_PORT || 8080),
     agentAvailable: () =>
       Boolean(child && child.exitCode === null && child.signalCode === null),
+    onLocalTrustLost() {
+      if (child) signalProcessTree(child, "SIGTERM");
+    },
   });
   console.log(
     "Bu modda ajan Docker olmadan çalışır. Bu bilgisayardaki dosyalara erişebilir ve komut çalıştırabilir. Tanımadığınız kişileri davet etmeyin.",
@@ -304,9 +352,9 @@ async function main() {
   };
   process.once("SIGINT", () => void shutdown());
   process.once("SIGTERM", () => void shutdown());
-  if (local.providerSecretPresent) {
+  if (local.agentBlocked) {
     console.log(
-      "Sağlayıcı anahtarı ayarlı. Yerel ajan aynı işletim sistemi kullanıcısıyla çalıştığı için ajansız mod etkin.",
+      "Özel anahtar ayarlı. Yerel ajan aynı işletim sistemi kullanıcısıyla çalıştığı için ajansız mod etkin.",
     );
     return;
   }
@@ -318,6 +366,10 @@ async function main() {
     );
     return;
   }
+  if (local.trustedOverride)
+    console.log(
+      "Yerel ajan aynı işletim sistemi hesabıyla çalışır ve bu hesaptaki gizli dosyaları okuyabilir.",
+    );
   const portCheck = createServer();
   portCheck.listen(Number(agentPort), "127.0.0.1");
   try {

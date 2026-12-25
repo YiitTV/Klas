@@ -128,6 +128,7 @@ export function modelGateway({
   keys,
   env = process.env,
   request = fetch,
+  git,
   now = Date.now,
 }) {
   const tokens = keys.map((key) => Buffer.from(modelToken(key), "hex"));
@@ -136,6 +137,7 @@ export function modelGateway({
   const dailyLimit = modelDailyLimit(env);
 
   const server = createServer(async (req, res) => {
+    if (git && req.url?.startsWith("/git/")) return git(req, res);
     const models = req.method === "GET" && req.url === "/v1/models";
     if (
       !models &&

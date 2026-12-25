@@ -13,6 +13,9 @@ import { once } from "node:events";
 import { agentModelSetup } from "./agent-model.mjs";
 import { modelDailyLimit, modelDay, modelGateway } from "./llm.mjs";
 import { resolveModelConfig } from "./model.mjs";
+import { githubApp, ProjectError } from "./github-app.mjs";
+import { gitGateway } from "./git-gateway.mjs";
+import { projectService } from "./projects.mjs";
 
 const cookie = "__Host-klas";
 // Lax, not Strict: the browser withholds Strict cookies on the redirect that
@@ -31,6 +34,7 @@ export function gateway({
   home = "/canvas/",
   agentUrl = (slot) => "http://agent" + slot + ":8000",
   modelEnv = process.env,
+  projects,
   onMemberEnabled = () => {},
   onMemberClosed = () => {},
   now = Date.now,
@@ -274,6 +278,47 @@ export function gateway({
           self,
         );
       const members = db.list().filter((m) => m.active);
+      if (path === "/hesap/depo" && projects) {
+        const project = db
+          .plan()
+          .projects.find((item) => item.id === Number(query.get("proje")));
+        if (!project) return send(404);
+        const heading =
+          nav(slot, "plan") +
+          `<section class="klas-plan"><h1>${esc(project.name)}</h1><p><a href="/hesap/plan?proje=${project.id}">Proje planına dön</a></p>`;
+        try {
+          if (post) {
+            const form = await body();
+            if (
+              !admin &&
+              ["connect", "detach", "accept", "return"].includes(form.get("op"))
+            )
+              return send(403);
+            await projects.action(project.id, slot, form);
+            return redirect("/hesap/depo?proje=" + project.id);
+          }
+          return send(
+            200,
+            view(
+              heading +
+                (await projects.screen(
+                  project.id,
+                  slot,
+                  Number(query.get("uye")),
+                )) +
+                "</section>",
+            ),
+          );
+        } catch (error) {
+          return send(
+            400,
+            view(
+              heading +
+                `<p role="alert">${esc(error instanceof ProjectError ? error.message : "Proje işlemi tamamlanamadı.")}</p><a href="/hesap/depo?proje=${project.id}">Depo sayfasına dön</a></section>`,
+            ),
+          );
+        }
+      }
       if (path === "/hesap/bot") {
         const screen = (note) =>
           view(
@@ -295,7 +340,10 @@ export function gateway({
       }
       if (path === "/hesap/plan") {
         if (!post)
-          return send(200, view(board(db.plan(), slot, members, query)));
+          return send(
+            200,
+            view(board(db.plan(), slot, members, query, Boolean(projects))),
+          );
         const form = Object.fromEntries(await body());
         if (!admin && form.op !== "status") return send(403);
         try {
@@ -534,7 +582,20 @@ async function start(command) {
     console.log(db.issueEmergency());
     db.close();
   } else {
-    const models = modelGateway({ db, keys });
+    const app = githubApp(process.env);
+    const agentUrl = (slot) => "http://agent" + slot + ":8000";
+    const projects = projectService({
+      db,
+      app,
+      keys,
+      agentUrl,
+      base: "http://accounts:8090",
+    });
+    const models = modelGateway({
+      db,
+      keys,
+      git: gitGateway({ db, keys, app }),
+    });
     models.listen(8090, "0.0.0.0");
     try {
       await once(models, "listening");
@@ -544,11 +605,11 @@ async function start(command) {
       process.exitCode = 1;
       return;
     }
-    const agentUrl = (slot) => "http://agent" + slot + ":8000";
     const profiles = agentModelSetup({
       db,
       keys,
       agentUrl,
+      projects,
       baseUrl: "http://accounts:8090/v1",
     });
     gateway({
@@ -565,6 +626,7 @@ async function start(command) {
     for (const member of db.list())
       if (member.active) profiles.start(member.slot);
     scheduleBots(db);
+    projects.schedule();
   }
 }
 

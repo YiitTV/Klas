@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export function deployment(domain, count) {
+export function deployment(domain, count, env = process.env) {
   if (
     !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain) ||
     !Number.isInteger(count) ||
@@ -27,6 +27,7 @@ export function deployment(domain, count) {
         KLAS_GITHUB_CLIENT_ID: "${KLAS_GITHUB_CLIENT_ID:-}",
         KLAS_GITHUB_CLIENT_SECRET: "${KLAS_GITHUB_CLIENT_SECRET:-}",
         KLAS_GITHUB_CLIENT_SECRET_FILE: "${KLAS_GITHUB_CLIENT_SECRET_FILE:-}",
+        KLAS_GITHUB_APP_ID: "${KLAS_GITHUB_APP_ID:-}",
         KLAS_ADMIN_GITHUB_ID: "${KLAS_ADMIN_GITHUB_ID:-}",
         KLAS_KEYS: JSON.stringify(keys),
         KLAS_BOT_MODEL: "${KLAS_BOT_MODEL:-}",
@@ -51,6 +52,10 @@ export function deployment(domain, count) {
           "github",
           "llm",
           "agent-model",
+          "github-app",
+          "git-gateway",
+          "projects",
+          "workspace",
         ].map((name) => `../${name}.mjs:/app/${name}.mjs:ro`),
       ],
     },
@@ -61,6 +66,13 @@ export function deployment(domain, count) {
       volumes: ["certs:/data", "./Caddyfile:/etc/caddy/Caddyfile:ro"],
     },
   };
+  const appKey = env.KLAS_GITHUB_PRIVATE_KEY_FILE?.trim();
+  const secrets = appKey ? { klas_github_app: { file: appKey } } : undefined;
+  if (secrets) {
+    services.accounts.secrets = ["klas_github_app"];
+    services.accounts.environment.KLAS_GITHUB_PRIVATE_KEY_FILE =
+      "/run/secrets/klas_github_app";
+  }
   let caddy = `{
   admin off
 }
@@ -113,7 +125,16 @@ ${host} {
 `;
   });
   services.accounts.networks = services.edge.networks = Object.keys(networks);
-  return { compose: { name: "klas-team", services, networks, volumes }, caddy };
+  return {
+    compose: {
+      name: "klas-team",
+      services,
+      networks,
+      volumes,
+      ...(secrets ? { secrets } : {}),
+    },
+    caddy,
+  };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

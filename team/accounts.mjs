@@ -40,6 +40,20 @@ export function accounts(
       id TEXT PRIMARY KEY, slot INTEGER NOT NULL REFERENCES users(slot), expires INTEGER NOT NULL
     ) STRICT;
     CREATE TABLE IF NOT EXISTS team_plan (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS project_repos (
+      project_id INTEGER PRIMARY KEY, repo_id INTEGER NOT NULL UNIQUE,
+      full_name TEXT NOT NULL, default_branch TEXT NOT NULL, connected_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS project_work (
+      project_id INTEGER NOT NULL REFERENCES project_repos(project_id) ON DELETE CASCADE,
+      slot INTEGER NOT NULL REFERENCES users(slot), ready INTEGER NOT NULL DEFAULT 0, saved_at INTEGER, error TEXT, skipped TEXT,
+      updated_at INTEGER, pull INTEGER, feedback TEXT,
+      PRIMARY KEY(project_id,slot)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS project_merges (
+      project_id INTEGER PRIMARY KEY REFERENCES project_repos(project_id) ON DELETE CASCADE,
+      merged_at INTEGER NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS model_usage (
       slot INTEGER NOT NULL, day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0,
       prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0,
@@ -59,6 +73,117 @@ export function accounts(
   );
   return {
     bots: botStore(db, plan, now, modelEnv),
+    projectRepo(project) {
+      return db
+        .prepare("SELECT * FROM project_repos WHERE project_id=?")
+        .get(project);
+    },
+    connectRepo(project, repo) {
+      return Boolean(
+        db
+          .prepare("INSERT OR IGNORE INTO project_repos VALUES(?,?,?,?,?)")
+          .run(
+            project,
+            repo.repo_id,
+            repo.full_name,
+            repo.default_branch,
+            now(),
+          ).changes,
+      );
+    },
+    detachRepo(project) {
+      db.prepare("DELETE FROM project_repos WHERE project_id=?").run(project);
+    },
+    opened(project, slot) {
+      db.prepare(
+        "UPDATE project_work SET ready=1,error=NULL WHERE project_id=? AND slot=?",
+      ).run(project, slot);
+    },
+    trackWorkspace(project, slot) {
+      db.prepare(
+        "INSERT OR IGNORE INTO project_work(project_id,slot) VALUES(?,?)",
+      ).run(project, slot);
+    },
+    projectWork(project, slot) {
+      return db
+        .prepare("SELECT * FROM project_work WHERE project_id=? AND slot=?")
+        .get(project, slot);
+    },
+    projectReviews(project) {
+      return db
+        .prepare(
+          "SELECT slot,pull,feedback FROM project_work WHERE project_id=? AND pull IS NOT NULL",
+        )
+        .all(project);
+    },
+    autoSaveTargets() {
+      return db
+        .prepare(
+          "SELECT project_id,slot FROM project_work JOIN users USING(slot) WHERE users.active=1 AND ready=1",
+        )
+        .all();
+    },
+    workspaceIdentity(slot) {
+      return db
+        .prepare(
+          "SELECT github_id,login FROM users WHERE slot=? AND active=1 AND slot>0",
+        )
+        .get(slot);
+    },
+    saveResult(project, slot, result) {
+      db.prepare(
+        `UPDATE project_work SET saved_at=coalesce(?,saved_at),error=?,skipped=coalesce(?,skipped)
+        WHERE project_id=? AND slot=?`,
+      ).run(
+        result.ok ? now() : null,
+        result.error || null,
+        result.skipped ? JSON.stringify(result.skipped) : null,
+        project,
+        slot,
+      );
+    },
+    workspaceUpdated(project, slot) {
+      db.prepare(
+        "UPDATE project_work SET updated_at=? WHERE project_id=? AND slot=?",
+      ).run(now(), project, slot);
+    },
+    mergeTime(project) {
+      return (
+        db
+          .prepare("SELECT merged_at FROM project_merges WHERE project_id=?")
+          .get(project)?.merged_at ?? 0
+      );
+    },
+    propose(project, slot, pull) {
+      db.prepare(
+        "UPDATE project_work SET pull=?,feedback=NULL WHERE project_id=? AND slot=?",
+      ).run(pull, project, slot);
+    },
+    returnReview(project, slot, note) {
+      return Boolean(
+        db
+          .prepare(
+            "UPDATE project_work SET feedback=? WHERE project_id=? AND slot=? AND pull IS NOT NULL",
+          )
+          .run(note, project, slot).changes,
+      );
+    },
+    merged(project, slot) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        db.prepare("INSERT OR REPLACE INTO project_merges VALUES(?,?)").run(
+          project,
+          now(),
+        );
+        db.prepare(
+          "UPDATE project_work SET pull=NULL,feedback=NULL WHERE project_id=? AND slot=?",
+        ).run(project, slot);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
     modelAllowed(slot) {
       return slot > 0 && bySlot.get(slot)?.active === 1;
     },

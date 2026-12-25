@@ -56,7 +56,7 @@ function taskForm(p, members, t) {
  <label>Son tarih<input type="date" name="due" value="${esc(t?.due)}"></label></div>${text("criteria", "Görev hangi koşulda tamamlanmış sayılır?", t?.criteria, 500)}<button>${t ? "Kaydet" : "Görevi ata"}</button></form>`
   );
 }
-export function board(data, slot, members, query) {
+export function board(data, slot, members, query, repos = false) {
   const p =
     data.projects.find((p) => p.id === Number(query.get("proje"))) ??
     data.projects.at(-1);
@@ -96,6 +96,7 @@ export function board(data, slot, members, query) {
   return (
     section +
     `<h2>${esc(p.name)}</h2><p>${esc(p.goal)}</p>
+ ${repos ? `<p><a href="/hesap/depo?proje=${p.id}">GitHub deposu ve çalışma alanı</a></p>` : ""}
  <small>Proje bilgisi · Sürüm ${p.version} · ${date(p.updated)}</small>
  ${!slot ? `<details><summary>Proje bilgilerini düzenle</summary>${projectForm(p)}</details>` : ""}
  ${draft()}

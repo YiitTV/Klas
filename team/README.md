@@ -1,5 +1,20 @@
 # Klas ekip sunucusu
 
+## Aşama 4 · Ortak GitHub projeleri
+
+1. GitHub’da varsayılan dalı olan gizli bir depo oluşturun. Örneğin depoyu bir README ile başlatın. Klas GitHub App’ini yalnızca o depoya kurun.
+2. App izinlerinde **Contents** ve **Pull requests** için **Read and write**, **Metadata** için **Read-only** seçin. Başka depo izni eklemeyin. Giriş için mevcut GitHub App ayarları da geçerlidir.
+3. Hesap servisinde `KLAS_GITHUB_APP_ID` ve `KLAS_GITHUB_PRIVATE_KEY_FILE` ayarlayın. Özel anahtarı depo dışında, örneğin `/etc/klas/github-app.pem` altında saklayın. Compose üreticisi dosyayı yalnızca hesap servisine `/run/secrets/klas_github_app` olarak bağlar. Mevcut Compose kurulumunda üye anahtarlarını koruyun. `github-app.mjs`, `git-gateway.mjs`, `projects.mjs` ve `workspace.mjs` dosyalarını hesap servisine salt okunur ekleyin ve anahtar için aynı secret bağını kullanın.
+4. Klas’ta **Projeler → GitHub deposu ve çalışma alanı** üzerinden `sahip/depo` adını ve sayısal depo kimliğini girin. Depo kimliğini depo sahibi kendi yetkili GitHub API görünümündeki `id` alanından alabilir. Klas bu değeri kurulum jetonunu baştan tek depoyla sınırlamak için kullanır. Ayırma işlemi GitHub’daki depoya ve onun dallarına dokunmaz.
+
+Üye **Projeyi aç** ile `proje-<id>` çalışma alanını hazırlar. Docker’da bu klasör `/projects`, yerelde ev dizinindeki `klas-projeler` altındadır. **Kaydet** veya iki dakikalık otomatik kayıt üyenin `klas/u<slot>` dalına gönderir. Git’in değişiklik olarak bildirdiği gizli ve 50 MB üstü dosyalar atlanır. Önceden commit edilmiş içerik için bir geçmiş taraması yapılmaz.
+
+**Onaya gönder** üye dalından varsayılan dala bir PR açar. Yönetici sınırlı dosya ve satır farkını inceler. **Kabul et** yalnızca incelenen dal ucu hâlâ güncelse birleştirir. **Geri gönder** notu Klas’ta kalır. Üye **Güncellemeyi al** ile varsayılan dalı çalışma alanına birleştirir. Önce çalışma alanını kaydetmek gerekir.
+
+Git geçidi 8090 portunu hesap servisi içinde kullanır. Kayıt komutu zorla gönderim kullanmaz. Geçit güncellemenin eski SHA’sının güncel dal ucuyla eşleşmesini, tek dal güncellemesini ve silme yasağını denetler. Yeni commit’in soy ağacını GitHub paketi almadan belirleyemez. Üye kendi Git komutuyla aynı güncel eski SHA’ya dayanan bir non-fast-forward gönderim deneyebilir. Kesin engel için GitHub’da `klas/u*` dallarına zorla gönderimi ve silmeyi yasaklayan dal kuralı koyun.
+
+Yerelde sağlayıcı veya App anahtarı ayarlıysa ajan varsayılan olarak kapalıdır. `yerel.env` içinde `KLAS_YEREL_ANAHTARLI_AJAN=1` ayarı yalnızca etkin tek üyenin sayısal GitHub kimliği yöneticiyle aynıysa ajanı açar. Bu seçimle ajan, aynı işletim sistemi hesabının dosyalarına erişebilir.
+
 ## NVIDIA Build ile GLM-5.3 Flash
 
 Bu sağlayıcı ayarı ana sohbetin **Klas** model profili ve özel yapay zekâ botları için kullanılır. Özel botlar proje notlarını ve görevleri sağlayıcıya gönderir. Özel botun son yanıtı SQLite veritabanında saklanır.
