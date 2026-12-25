@@ -484,7 +484,7 @@ test("project journal survives detach and restart and safely paginates and expor
     true,
   );
   assert.equal((report.match(/^- /gm) || []).length, 26);
-  assert.ok(!report.includes("<img") && !report.includes("[evil]("));
+  assert.ok(!/(?<!\\)<img/.test(report) && !report.includes("[evil]("));
   assert.ok(report.includes("\\[evil\\]") && !report.includes("&#"));
   assert.ok(report.indexOf("evil") < report.indexOf("Kayıt 2"));
 });

@@ -27,16 +27,17 @@ export function ConversationConfirmationButtons() {
   const { mutate: respondToConfirmation } = useRespondToConfirmation();
   const events = useEventStore((state) => state.events);
 
-  const awaitingAction = events
-    .slice()
-    .reverse()
-    .find((ev) => {
-      return (
-        ev.source === "agent" &&
-        isActionEvent(ev) &&
-        curAgentState === AgentState.AWAITING_USER_CONFIRMATION
-      );
-    });
+  // Prefer the newest unanswered action, so a later agent message cannot hide
+  // the command. Any other agent event still shows the buttons: without them
+  // the conversation would stay stuck waiting for an answer.
+  const agentEvents =
+    curAgentState === AgentState.AWAITING_USER_CONFIRMATION
+      ? events.filter((ev) => ev.source === "agent").reverse()
+      : [];
+  const awaitingAction =
+    agentEvents.find(
+      (ev) => isActionEvent(ev) && !submittedEventIds.includes(ev.id),
+    ) ?? agentEvents[0];
 
   const hasSubmitted =
     awaitingAction?.id !== undefined &&

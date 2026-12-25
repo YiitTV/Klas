@@ -519,17 +519,20 @@ export function SidebarRailBody({
 }
 
 function TeamPanel() {
+  const { t } = useTranslation("openhands");
   const panel = React.useRef<HTMLDialogElement>(null);
   const [path, setPath] = React.useState("");
   return (
     <>
       <div className="flex flex-wrap gap-1">
-        {[
-          ["Hesabım", ""],
-          ["Projeler", "/plan"],
-          ["Botlar", "/bot"],
-          ["Haftalık özet", "/hafta"],
-        ].map(([label, route]) => (
+        {(
+          [
+            [I18nKey.KLAS$ACCOUNT, ""],
+            [I18nKey.PROJECTS$TITLE, "/plan"],
+            [I18nKey.KLAS$BOTS, "/bot"],
+            [I18nKey.KLAS$WEEKLY_SUMMARY, "/hafta"],
+          ] as const
+        ).map(([label, route]) => (
           <button
             type="button"
             key={label}
@@ -539,27 +542,27 @@ function TeamPanel() {
               panel.current?.showModal();
             }}
           >
-            {label}
+            {t(label)}
           </button>
         ))}
       </div>
       <dialog
         ref={panel}
         onClose={() => setPath("")}
-        aria-label="Ekip paneli"
-        className="m-auto w-[min(920px,96vw)] rounded-xl bg-surface text-contrast backdrop:bg-black/60"
+        aria-label={t(I18nKey.KLAS$TEAM_PANEL)}
+        className="m-auto h-5/6 w-11/12 max-w-4xl flex-col rounded-xl open:flex bg-surface text-contrast backdrop:bg-black/60"
       >
         <div className="flex justify-between items-center px-4 py-2">
-          <strong>Klas</strong>
+          <strong>{t(I18nKey.KLAS$TEAM_PANEL)}</strong>
           <button type="button" onClick={() => panel.current?.close()}>
-            Sohbete dön
+            {t(I18nKey.KLAS$BACK_TO_CHAT)}
           </button>
         </div>
         {path && (
           <iframe
-            title="Hesap ve ekip"
+            title={t(I18nKey.KLAS$TEAM_PANEL)}
             src={path}
-            className="w-full h-[80vh] border-0"
+            className="w-full min-h-0 flex-1 border-0"
           />
         )}
       </dialog>

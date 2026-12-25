@@ -364,7 +364,7 @@ describe("conversation confirmation controls", () => {
       // label stays whole on narrow layouts that drop the hint.
       const confirm = within(screen.getByTestId("action-confirm-button"));
       expect(
-        confirm.getByText("CHAT_INTERFACE$INPUT_CONTINUE_MESSAGE"),
+        confirm.getByText("ACTION$CONFIRM"),
       ).toBeInTheDocument();
       expect(confirm.getByText(continueHint)).toBeInTheDocument();
       const reject = within(screen.getByTestId("action-reject-button"));
