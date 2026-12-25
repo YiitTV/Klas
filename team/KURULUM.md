@@ -94,6 +94,31 @@ Yönetici ve üyeyi ayrı tarayıcı profillerinde aç. Üye kendi sohbetinde ö
 
 Gerçek proje verisini yüklemeden önce onay akışını ve bir örnek Drive yedeğini dene. GitHub deposunun sayısal kimliği GitHub’ın depo API yanıtındaki `id` alanıdır.
 
+## Masaüstü uygulaması
+
+**Windows.** GitHub Actions çalışmasındaki `klas-windows` paketini indir ve
+`Klas-Setup-*.exe` dosyasını aç. Kurulum dosyası imzasız olduğu için
+SmartScreen uyarısı çıkabilir. Dosyayı projenin kendi Actions sayfasından indir.
+
+**Linux (x64).** Actions çalışmasındaki `klas-linux` paketinden Ubuntu için
+`Klas-*-linux-x64.deb` dosyasını indir. Dosyanın bulunduğu klasörde
+`sudo apt install ./Klas-*-linux-x64.deb` çalıştırıp uygulama menüsünden
+Klas'ı aç. AppImage alternatif olarak dosya özelliklerinden çalıştırma izni
+verilerek açılır. Ubuntu 24.04'te kullanıcı ad alanı kısıtları AppImage'ın
+Chromium sandbox'ını başlatmasını engelleyebilir. Bu sistemde deb paketini kullan.
+
+İlk açılışta **Ekip sunucusuna bağlan** seçeneğine sana verilen HTTPS adresini
+gir. Örneğin `u1.klas.ornek.org` üye alanını, `admin.klas.ornek.org` yönetim
+panelini açar. Kök alan adı ilk üye alanını açar. **Bağlantıyı değiştir** menü
+öğesiyle seçimi değiştirebilirsin. Drive bağlantısını sistem tarayıcısında
+yönetici hesabıyla tamamla.
+
+Bilgisayar kısayolunu **Bu bilgisayarda çalıştır** modunda
+`/pc ekle oyun` ile dosya seçerek ekle. Üye sohbetinde `/pc oyun` yazıp
+yerel onay penceresini kullan. Windows'ta `/pc cmd`, Linux'ta
+`/pc terminal` yerel terminali açar. Linux kısayolları çalıştırma izni olan
+normal dosyaları destekler.
+
 ## SQLite yedeği ve geri yükleme
 
 Bu komutu depo kökünden çalıştır. `/var/backups/klas` yerine sunucuda ayrı ve korumalı bir yedek konumu kullanabilirsin.

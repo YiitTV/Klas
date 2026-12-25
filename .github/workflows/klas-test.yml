@@ -10,6 +10,10 @@ on:
         description: Build the Windows installer
         type: boolean
         default: false
+      linux_installer:
+        description: Build Linux x64 installers
+        type: boolean
+        default: false
 
 concurrency:
   group: klas-test-${{ github.ref }}
@@ -80,19 +84,34 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Build web interface
-        if: matrix.os != 'windows-latest' || !(inputs.windows_installer || contains(github.event.head_commit.message, '[windows]'))
+        if: >-
+          !(matrix.os == 'windows-latest' && (inputs.windows_installer || contains(github.event.head_commit.message, '[windows]') || contains(github.event.head_commit.message, '[desktop]')))
+          && !(matrix.os == 'ubuntu-24.04' && (inputs.linux_installer || contains(github.event.head_commit.message, '[linux]') || contains(github.event.head_commit.message, '[desktop]')))
         run: npm run build
       - name: Build Windows installer including the interface
-        if: matrix.os == 'windows-latest' && (inputs.windows_installer || contains(github.event.head_commit.message, '[windows]'))
+        if: matrix.os == 'windows-latest' && (inputs.windows_installer || contains(github.event.head_commit.message, '[windows]') || contains(github.event.head_commit.message, '[desktop]'))
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: npm run build:desktop
       - name: Keep Windows installer
-        if: matrix.os == 'windows-latest' && (inputs.windows_installer || contains(github.event.head_commit.message, '[windows]'))
+        if: matrix.os == 'windows-latest' && (inputs.windows_installer || contains(github.event.head_commit.message, '[windows]') || contains(github.event.head_commit.message, '[desktop]'))
         uses: actions/upload-artifact@v7
         with:
           name: klas-windows
           path: dist-electron/Klas-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build Linux x64 installers including the interface
+        if: matrix.os == 'ubuntu-24.04' && (inputs.linux_installer || contains(github.event.head_commit.message, '[linux]') || contains(github.event.head_commit.message, '[desktop]'))
+        run: npm run build:desktop -- --linux --x64
+      - name: Keep Linux x64 installers
+        if: matrix.os == 'ubuntu-24.04' && (inputs.linux_installer || contains(github.event.head_commit.message, '[linux]') || contains(github.event.head_commit.message, '[desktop]'))
+        uses: actions/upload-artifact@v7
+        with:
+          name: klas-linux
+          path: |
+            dist-electron/Klas-*-linux-x64.AppImage
+            dist-electron/Klas-*-linux-x64.deb
           if-no-files-found: error
           retention-days: 7
       - name: Keep the built interface

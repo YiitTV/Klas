@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Klas · Bağlantı</title>
+    <link rel="stylesheet" href="connection.css" />
+    <script src="connection.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Klas</h1>
+      <section id="choices">
+        <form>
+          <label for="address">Ekip sunucusunun adresi</label>
+          <input
+            id="address"
+            required
+            maxlength="4096"
+            placeholder="u1.klas.ornek.org"
+            spellcheck="false"
+            autocomplete="off"
+          />
+          <button type="submit">Ekip sunucusuna bağlan</button>
+        </form>
+        <button type="button" id="local">Bu bilgisayarda çalıştır</button>
+      </section>
+      <section id="unavailable" hidden>
+        <p>
+          Ekip sunucusuna ulaşılamadı. Adresi, internet bağlantını ve sunucunun
+          HTTPS sertifikasını kontrol et.
+        </p>
+        <button id="retry">Yeniden dene</button>
+        <button id="change">Bağlantıyı değiştir</button>
+      </section>
+      <p id="error" role="alert"></p>
+    </main>
+  </body>
+</html>

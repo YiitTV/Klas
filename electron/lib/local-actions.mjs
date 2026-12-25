@@ -1,31 +1,41 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join, win32 } from "node:path";
+import {
+  checkLocalTarget,
+  launchLinuxFile,
+  linuxTerminal,
+} from "./local-targets.mjs";
 
 const extensions = ["exe", "cmd", "bat"];
-const validTarget = (path) =>
-  typeof path === "string" &&
-  /^[a-z]:\\[^\x00-\x1f:]*\.(exe|cmd|bat)$/i.test(path) &&
-  win32.normalize(path) === path;
 
 // No renderer-supplied paths or shell arguments. Only a native picker can
 // register a local target. Always show the full target again before launch.
-export function createLocalActions({ app, dialog, shell }) {
+export function createLocalActions({
+  app,
+  dialog,
+  shell,
+  platform = process.platform,
+}) {
   let busy = false;
-  return async (win, input, trusted) => {
-    if (busy || typeof input !== "string" || !trusted()) return;
+  const linux = platform === "linux";
+  const terminal = linux ? "terminal" : "cmd";
+  return async (win, input, trusted, origin) => {
+    if (busy || typeof input !== "string" || input.length > 100 || !trusted())
+      return;
+    if (origin && input && !/^[\p{L}\d_-]{1,40}$/u.test(input.trim())) return;
     busy = true;
     const info = (message, detail) =>
       dialog.showMessageBox(win, {
         title: "Klas · Bu bilgisayar",
         message,
-        detail,
+        detail: origin ? detail + "\n\nİsteyen adres: " + origin : detail,
       });
     const confirm = async (message, detail, button) => {
       const { response } = await dialog.showMessageBox(win, {
         type: "question",
         title: "Klas · Bu bilgisayar",
         message,
-        detail,
+        detail: origin ? detail + "\n\nİsteyen adres: " + origin : detail,
         buttons: ["İptal", button],
         defaultId: 0,
         cancelId: 0,
@@ -50,17 +60,25 @@ export function createLocalActions({ app, dialog, shell }) {
       if (
         !name ||
         ["ekle", "sil", "ayarlar"].includes(name) ||
-        (op && name === "cmd")
+        (op && (origin || name === terminal))
       ) {
         await info(
           "Bilgisayar kısayolları",
           [
-            "/pc ekle oyun   ·   Oyun dosyasını seç",
+            ...(origin
+              ? ["Kısayolları eklemek veya kaldırmak için yerel modu açın."]
+              : [
+                  "/pc ekle oyun   ·   Oyun dosyasını seç",
+                  linux
+                    ? "/pc ekle test   ·   Çalıştırılabilir bir dosya seç"
+                    : "/pc ekle test   ·   Hazır bir .cmd veya .bat dosyası seç",
+                  "/pc sil test   ·   Kısayolu kaldır",
+                ]),
             "oyunu aç   ·   Kaydettiğin oyunu başlat",
-            "/pc cmd   ·   Komut İstemi’ni aç",
-            "/pc ekle test   ·   Hazır bir .cmd veya .bat dosyası seç",
+            linux
+              ? "/pc terminal   ·   Terminali aç"
+              : "/pc cmd   ·   Komut İstemi’ni aç",
             "/pc test   ·   Kaydettiğin testi çalıştır",
-            "/pc sil test   ·   Kısayolu kaldır",
             "",
             "Kayıtlı kısayollar: " + ([...actions.keys()].join(", ") || "Yok"),
           ].join("\n"),
@@ -71,11 +89,14 @@ export function createLocalActions({ app, dialog, shell }) {
         const { canceled, filePaths } = await dialog.showOpenDialog(win, {
           title: "Kısayol ekle · " + name,
           properties: ["openFile"],
-          filters: [{ name: "Program veya komut dosyası", extensions }],
+          ...(!linux && {
+            filters: [{ name: "Program veya komut dosyası", extensions }],
+          }),
         });
         if (canceled || !trusted()) return;
         const target = filePaths[0];
-        if (!validTarget(target)) throw new Error();
+        if (!(await checkLocalTarget(target, platform)) || !trusted())
+          throw new Error();
         if (
           !(await confirm(
             "Kısayol kaydedilsin mi?",
@@ -87,18 +108,23 @@ export function createLocalActions({ app, dialog, shell }) {
         actions.set(name, target);
       } else {
         const target =
-          name === "cmd"
-            ? win32.join(process.env.SystemRoot, "System32", "cmd.exe")
+          name === terminal
+            ? linux
+              ? await linuxTerminal()
+              : win32.join(process.env.SystemRoot, "System32", "cmd.exe")
             : actions.get(name);
         if (!target) {
           await info(
             "Kısayol bulunamadı",
-            "Önce /pc ekle " + name + " yazıp dosyayı seçin.",
+            name === terminal
+              ? "Desteklenen bir terminal bulunamadı."
+              : "Yerel modda /pc ekle " + name + " yazıp dosyayı seçin.",
           );
           return;
         }
         if (!op) {
-          if (!validTarget(target)) throw new Error();
+          if (!(await checkLocalTarget(target, platform)) || !trusted())
+            throw new Error();
           if (
             !(await confirm(
               "Bu bilgisayarda çalıştırılsın mı?",
@@ -110,6 +136,11 @@ export function createLocalActions({ app, dialog, shell }) {
             ))
           )
             return;
+          if (linux) {
+            if ((await checkLocalTarget(target, platform)) && trusted())
+              await launchLinuxFile(target);
+            return;
+          }
           const error = await shell.openPath(target);
           if (error) await info("Dosya açılamadı", error);
           return;

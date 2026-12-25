@@ -44,20 +44,33 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  Menu,
+  MenuItem,
   nativeImage,
   nativeTheme,
   safeStorage,
   shell,
 } from "electron";
-import { chmodSync, existsSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  renameSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 
-import { isExternalBrowsableUrl, isLoopbackAppUrl } from "./lib/window-url-policy.mjs";
+import {
+  isExternalBrowsableUrl,
+  isLoopbackAppUrl,
+} from "./lib/window-url-policy.mjs";
 import { resolveBundledRuntimeDir } from "./lib/bundled-runtime-dir.mjs";
 import { formatStartupFailureSummary } from "./lib/startup-failure-summary.mjs";
 import { createLocalActions } from "./lib/local-actions.mjs";
+import { parseTeamAddress, shortcutSource } from "./lib/team-url-policy.mjs";
+import { createTeamWindow } from "./lib/team-window.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -316,6 +329,139 @@ async function waitForAgentServer(
 
 let loadingWin = null;
 let mainWin = null;
+let connectionWin = null;
+let connectionFailed = false;
+let teamWindow = null;
+let activeSettings = null;
+let localStarted = false;
+
+function settingsFile() {
+  return join(app.getPath("userData"), "klas-connection.json");
+}
+
+function readSettings() {
+  try {
+    const saved = JSON.parse(readFileSync(settingsFile(), "utf8"));
+    if (saved.mode === "local") return { mode: "local" };
+    if (
+      saved.mode !== "team" ||
+      typeof saved.domain !== "string" ||
+      typeof saved.host !== "string"
+    )
+      return null;
+    const parsed = parseTeamAddress(saved.host + "." + saved.domain);
+    return parsed?.domain === saved.domain && parsed.host === saved.host
+      ? saved
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function showConnection(failed = false) {
+  if (connectionWin && !connectionWin.isDestroyed()) {
+    connectionWin.focus();
+    return;
+  }
+  connectionFailed = failed;
+  const win = new BrowserWindow({
+    width: 540,
+    height: 450,
+    backgroundColor: "#0b0e14",
+    icon: appIconPath,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      preload: join(__dirname, "preload-connection.cjs"),
+    },
+  });
+  connectionWin = win;
+  win.webContents.on("will-navigate", (event) => event.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.on("closed", () => {
+    connectionWin = null;
+  });
+  void win.loadFile(join(__dirname, "connection.html"));
+}
+
+function openTeam(settings) {
+  teamWindow?.win.destroy();
+  const current = createTeamWindow(settings, {
+    directory: __dirname,
+    icon: appIconPath,
+    onFailure(win) {
+      if (win.isDestroyed() || teamWindow?.win !== win) return;
+      showConnection(true);
+      win.destroy();
+    },
+  });
+  teamWindow = current;
+  current.win.on("closed", () => {
+    if (teamWindow === current) teamWindow = null;
+  });
+}
+
+function isConnectionEvent(event) {
+  return (
+    connectionWin &&
+    event.sender === connectionWin.webContents &&
+    event.senderFrame === connectionWin.webContents.mainFrame &&
+    event.senderFrame?.url ===
+      pathToFileURL(join(__dirname, "connection.html")).href
+  );
+}
+
+ipcMain.handle("klas:connection-state", (event) => {
+  if (!isConnectionEvent(event)) return {};
+  return {
+    failed: connectionFailed,
+    address:
+      activeSettings?.mode === "team"
+        ? activeSettings.host + "." + activeSettings.domain
+        : "",
+  };
+});
+
+ipcMain.handle("klas:connection-select", (event, mode, address) => {
+  if (!isConnectionEvent(event)) return;
+  let selected;
+  if (mode === "retry" && connectionFailed && activeSettings?.mode === "team") {
+    selected = activeSettings;
+  } else if (mode === "local") {
+    selected = { mode };
+  } else if (mode === "team") {
+    const parsed = parseTeamAddress(address);
+    if (!parsed)
+      return "Geçerli bir HTTPS ekip adresi gir. Örnek: u1.klas.ornek.org";
+    selected = { mode, ...parsed };
+  } else {
+    return;
+  }
+  const file = settingsFile();
+  try {
+    writeFileSync(file + ".tmp", JSON.stringify(selected), { mode: 0o600 });
+    renameSync(file + ".tmp", file);
+  } catch {
+    return "Bağlantı ayarı kaydedilemedi.";
+  }
+  if (localStarted && selected.mode === "team") {
+    // Let the existing shutdown path finish before starting a team-only process.
+    app.relaunch();
+    app.quit();
+    return;
+  }
+  activeSettings = selected;
+  if (selected.mode === "team") {
+    openTeam(selected);
+  } else {
+    teamWindow?.win.close();
+    if (!localStarted) void startLocalDesktop().catch(failStartup);
+  }
+  if (selected.mode === "team" || mainWin || loadingWin) {
+    connectionWin?.close();
+  }
+});
 /** MARS session bridge (port-forward tunnels, MARSOHS-1429) — created in app.whenReady(). */
 let marsTunnelBridge = null;
 
@@ -567,12 +713,31 @@ function isLoadingWinEvent(event) {
   );
 }
 
-if (process.platform === "win32") {
+if (["win32", "linux"].includes(process.platform)) {
   const run = createLocalActions({ app, dialog, shell });
   ipcMain.handle("klas:local-action", (event, action) => {
+    if (teamWindow && event.sender === teamWindow.win.webContents) {
+      const team = teamWindow;
+      const frame = event.senderFrame;
+      const generation = team.generation();
+      const source = () =>
+        teamWindow === team &&
+        !team.win.isDestroyed() &&
+        team.generation() === generation &&
+        shortcutSource(frame?.url, team.domain, {
+          mainFrame: frame === team.win.webContents.mainFrame,
+          focused: team.win.isFocused(),
+        });
+      const origin = source();
+      if (origin)
+        return run(team.win, action, () => source() === origin, origin);
+      return;
+    }
     const win = mainWin;
     const trusted = () =>
-      win && !win.isDestroyed() && win.isFocused() &&
+      win &&
+      !win.isDestroyed() &&
+      win.isFocused() &&
       event.sender === win.webContents &&
       event.senderFrame === win.webContents.mainFrame &&
       event.senderFrame?.url.startsWith("http://localhost:8000/");
@@ -755,10 +920,7 @@ function failStartup(err) {
   const errorTail = recentServiceErrors.length
     ? `\n\nRecent service errors:\n${recentServiceErrors.join("\n")}`
     : "";
-  dialog.showErrorBox(
-    "Klas failed to start",
-    summary + errorTail,
-  );
+  dialog.showErrorBox("Klas failed to start", summary + errorTail);
   app.quit();
 }
 
@@ -776,6 +938,31 @@ app.whenReady().then(async () => {
     app.dock.setIcon(nativeImage.createFromPath(appIconPath));
   }
 
+  const menu = Menu.getApplicationMenu();
+  const connectionItem = new Menu();
+  connectionItem.append(
+    new MenuItem({
+      label: "Bağlantıyı değiştir",
+      click: () => showConnection(),
+    }),
+  );
+  if (menu) {
+    menu.append(new MenuItem({ label: "Klas", submenu: connectionItem }));
+    Menu.setApplicationMenu(menu);
+  } else {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([{ label: "Klas", submenu: connectionItem }]),
+    );
+  }
+
+  activeSettings = readSettings();
+  if (activeSettings?.mode === "team") return openTeam(activeSettings);
+  if (!activeSettings) return showConnection();
+  await startLocalDesktop().catch(failStartup);
+});
+
+async function startLocalDesktop() {
+  localStarted = true;
   injectBundledUv();
   injectBundledNode();
 
@@ -804,6 +991,7 @@ app.whenReady().then(async () => {
   }
 
   createLoadingWindow();
+  connectionWin?.close();
 
   try {
     setBootPhase("Starting backend services…");
@@ -827,7 +1015,7 @@ app.whenReady().then(async () => {
   } catch (err) {
     failStartup(err);
   }
-});
+}
 
 // ── Graceful shutdown ─────────────────────────────────────────────────────────
 //
@@ -856,7 +1044,7 @@ app.whenReady().then(async () => {
 let cleanupStarted = false;
 
 app.on("before-quit", (event) => {
-  if (cleanupStarted) return; // SIGTERM cleanup already running — allow exit
+  if (!localStarted || cleanupStarted) return;
 
   cleanupStarted = true;
   event.preventDefault();
@@ -895,6 +1083,8 @@ app.on("window-all-closed", () => {
 app.on("activate", () => {
   if (BrowserWindow.getAllWindows().length === 0) {
     // The backend is already running — just open a new renderer window.
-    if (mainWin === null) createMainWindow();
+    if (activeSettings?.mode === "team") openTeam(activeSettings);
+    else if (localStarted) createMainWindow();
+    else showConnection();
   }
 });

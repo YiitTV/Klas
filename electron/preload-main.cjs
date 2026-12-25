@@ -29,7 +29,7 @@ ipcRenderer.on("window:full-screen", (_event, value) => {
 
 contextBridge.exposeInMainWorld("desktopShell", {
   platform: process.platform,
-  ...(process.platform === "win32" && {
+  ...(["win32", "linux"].includes(process.platform) && {
     localAction: (action) => ipcRenderer.invoke("klas:local-action", action),
   }),
   /** The window's current fullscreen state. */

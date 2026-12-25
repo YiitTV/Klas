@@ -511,6 +511,9 @@ const config = {
 
   // ── Linux ──────────────────────────────────────────────────────────────────
   linux: {
+    // Both targets are x64. The arch macro would use amd64/x86_64 by target.
+    artifactName: "Klas-${version}-linux-x64.${ext}",
+    executableName: "klas",
     target: [
       { target: "AppImage", arch: ["x64"] },
       { target: "deb", arch: ["x64"] },
