@@ -152,6 +152,74 @@ export function githubApp(
         throw fail("GitHub dal ucu okunamadı.");
       return ref ? ref.object.sha : null;
     },
+    async defaultTip(repo) {
+      const branch = repo.default_branch
+        .split("/")
+        .map(encodeURIComponent)
+        .join("/");
+      const ref = await api(
+        path(repo, "/git/ref/heads/" + branch),
+        await token(repo),
+      );
+      if (!gitSha(ref.object?.sha)) throw fail("Ana dal ucu okunamadı.");
+      return ref.object.sha;
+    },
+    async tree(repo, sha) {
+      if (!gitSha(sha)) throw fail("GitHub kayıt kimliği geçersiz.");
+      const auth = await token(repo);
+      const commit = await api(path(repo, "/git/commits/" + sha), auth);
+      if (!gitSha(commit.tree?.sha))
+        throw fail("GitHub dosya ağacı okunamadı.");
+      const tree = await api(
+        path(repo, "/git/trees/" + commit.tree.sha + "?recursive=1"),
+        auth,
+      );
+      if (tree.truncated !== false || !Array.isArray(tree.tree))
+        throw fail("GitHub dosya ağacı tam alınamadı. Yedek tamamlanmadı.");
+      return tree.tree;
+    },
+    async backupContent(repo, sha, archive = false) {
+      if (!gitSha(sha)) throw fail("GitHub kayıt kimliği geçersiz.");
+      let response;
+      try {
+        response = await request(
+          "https://api.github.com" +
+            path(repo, (archive ? "/zipball/" : "/git/blobs/") + sha),
+          {
+            headers: {
+              Authorization: "Bearer " + (await token(repo)),
+              "User-Agent": "Klas",
+              "X-GitHub-Api-Version": "2022-11-28",
+              Accept: archive
+                ? "application/vnd.github+json"
+                : "application/vnd.github.raw+json",
+            },
+            redirect: archive ? "manual" : "error",
+            signal: AbortSignal.timeout(archive ? 15000 : 300000),
+          },
+        );
+        if (archive && [301, 302, 303, 307, 308].includes(response.status)) {
+          const location = new URL(response.headers.get("location"));
+          void response.body?.cancel().catch(() => {});
+          if (
+            location.origin !== "https://codeload.github.com" ||
+            location.username ||
+            location.password ||
+            location.hash
+          )
+            throw Error();
+          response = await request(location, {
+            redirect: "error",
+            signal: AbortSignal.timeout(300000),
+          });
+        } else if (archive) throw Error();
+        if (!response.ok || !response.body) throw Error();
+        return response.body;
+      } catch {
+        void response?.body?.cancel().catch(() => {});
+        throw fail("GitHub yedek içeriği güvenli biçimde indirilemedi.");
+      }
+    },
     async propose(repo, slot) {
       const auth = await token(repo);
       const head = "klas/u" + slot;
@@ -202,6 +270,7 @@ export function githubApp(
         throw fail(
           "Birleştirme tamamlanamadı. Dalı ve çakışmaları kontrol edin.",
         );
+      return gitSha(result.sha) ? result.sha : null;
     },
   };
 }

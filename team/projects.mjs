@@ -22,6 +22,7 @@ export function projectService({
   now = Date.now,
   request = fetch,
   canWork = () => true,
+  backup,
 }) {
   const running = new Map();
   const reviewing = new Set();
@@ -83,8 +84,13 @@ export function projectService({
         if (op === "restore") {
           record(result.checkpoint, "saved");
           record(result, "restored");
+          if (result.saved)
+            backup?.enqueue(project, slot, result.sha, "restored");
         }
-        if (op === "save") record(result, "saved", note);
+        if (op === "save") {
+          record(result, "saved", note);
+          if (result.saved) backup?.enqueue(project, slot, result.sha, "saved");
+        }
         if (op === "save" || op === "restore")
           db.saveResult(project, slot, {
             ok: result.saved,
@@ -93,6 +99,7 @@ export function projectService({
         if (op === "update") {
           db.workspaceUpdated(project, slot);
           db.logProject(project, slot, "updated", {}, null, user.login);
+          backup?.enqueue(project, slot, result.sha, "updated");
         }
         return result;
       } catch (error) {
@@ -101,6 +108,8 @@ export function projectService({
           db.projectRepo(project)?.repo_id === repo.repo_id
         ) {
           record(error?.checkpoint, "saved");
+          if (error?.checkpoint?.saved)
+            backup?.enqueue(project, slot, error.checkpoint.sha, "saved");
           db.saveResult(project, slot, {
             ok: error?.checkpoint?.saved,
             error:
@@ -289,7 +298,8 @@ export function projectService({
         sha === pull.head.sha && Number(form.get("pull")) === pull.number,
         "Dal değişti. Farkı yeniden açın.",
       );
-      await app.merge(repo, pull.number, sha);
+      const mergedSha = await app.merge(repo, pull.number, sha);
+      if (gitSha(mergedSha)) backup?.enqueue(project, 0, mergedSha, "accepted");
       db.merged(project, member);
       db.logProject(
         project,
@@ -334,6 +344,7 @@ export function projectService({
       esc(repo.default_branch) +
       "</p>";
     if (slot) {
+      const backedUp = backup?.projectTime(project);
       const state = db.projectWork(project, slot);
       const skipped = JSON.parse(state?.skipped || "[]");
       const stale = db.mergeTime(project) > (state?.updated_at || 0);
@@ -368,6 +379,11 @@ export function projectService({
       }
       return (
         title +
+        (backup
+          ? "<p>Son yedek · " +
+            (backedUp ? esc(format(backedUp)) : "Henüz yok") +
+            "</p>"
+          : "") +
         (state?.saved_at
           ? "<p>Son başarılı kayıt · " + format(state.saved_at) + "</p>"
           : "<p>Henüz kayıt yapılmadı.</p>") +

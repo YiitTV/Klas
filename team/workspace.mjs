@@ -65,7 +65,7 @@ def publish(skipped):
     head = git("rev-parse", "HEAD", cwd=workspace).stdout.decode().strip()
     saved = git("config", "--local", "--get", "klas.savedHead", cwd=workspace, check=False).stdout.decode().strip()
     if head == saved:
-        return {"skipped":skipped, "saved":False}
+        return {"skipped":skipped, "saved":False, "sha":head}
     if re.fullmatch("[a-f0-9]{40}", saved) and git("cat-file", "-e", saved+"^{commit}", cwd=workspace, check=False).returncode == 0:
         files = changed_files(saved, head)
     else:

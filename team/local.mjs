@@ -19,6 +19,8 @@ import { modelGateway } from "./llm.mjs";
 import { githubApp } from "./github-app.mjs";
 import { gitGateway } from "./git-gateway.mjs";
 import { projectService } from "./projects.mjs";
+import { driveClient } from "./google-drive.mjs";
+import { backupService } from "./backup.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const agentTarget = "http://127.0.0.1:8000";
@@ -31,6 +33,10 @@ KLAS_ADMIN_GITHUB_ID=
 # GitHub App kurulumu ve sunucuya özel anahtar dosyası.
 KLAS_GITHUB_APP_ID=
 KLAS_GITHUB_PRIVATE_KEY_FILE=
+# Google Drive OAuth web istemcisi.
+KLAS_GOOGLE_CLIENT_ID=
+KLAS_GOOGLE_CLIENT_SECRET=
+KLAS_GOOGLE_CLIENT_SECRET_FILE=
 # Yalnızca yönetici kendi üye hesabıyla bu makinede çalışıyorsa 1 yazılabilir.
 KLAS_YEREL_ANAHTARLI_AJAN=
 
@@ -62,6 +68,7 @@ export async function startLocal({
   agentAvailable = () => true,
   env = process.env,
   githubRequest,
+  googleRequest,
   onLocalTrustLost = () => {},
   emergencyOnly = false,
 } = {}) {
@@ -89,6 +96,8 @@ export async function startLocal({
   const db = accounts(join(dir, "klas.sqlite"), 1, Date.now, config);
   // A same-user agent can read local secret files even with a filtered environment.
   const providerSecretPresent = Boolean(
+    config.KLAS_GOOGLE_CLIENT_SECRET ||
+    config.KLAS_GOOGLE_CLIENT_SECRET_FILE ||
     config.KLAS_BOT_KEY ||
     config.KLAS_BOT_KEY_FILE ||
     config.KLAS_GITHUB_PRIVATE_KEY_FILE,
@@ -101,6 +110,13 @@ export async function startLocal({
     memberIdentity?.github_id === Number(config.KLAS_ADMIN_GITHUB_ID);
   const agentBlocked = providerSecretPresent && !trustedOverride;
   const app = githubApp(config);
+  const drive = driveClient({
+    env: config,
+    dir: config.KLAS_DATA || dir,
+    store: db.backups,
+    request: googleRequest,
+  });
+  const backup = backupService({ db, app, drive });
   const models = modelGateway({
     db,
     keys: [key],
@@ -137,11 +153,28 @@ export async function startLocal({
   });
   const sockets = new Set();
   const upgrades = new Set();
+  const accountRequests = new Set();
   let route;
   let admin;
   let member;
+  let domain;
   const server = createServer((req, res) => {
     const host = req.headers.host;
+    if (host === domain) {
+      const redirect = localDriveRedirect(req.method, req.url, domain);
+      return res
+        .writeHead(
+          redirect ? 303 : 403,
+          redirect
+            ? {
+                Location: redirect,
+                "Referrer-Policy": "no-referrer",
+                "Cache-Control": "no-store",
+              }
+            : {},
+        )
+        .end();
+    }
     if (!validRequest(req)) return res.writeHead(403).end();
     const { pathname } = new URL(req.url, "http://" + host);
     if (
@@ -149,7 +182,12 @@ export async function startLocal({
       pathname === "/hesap" ||
       pathname.startsWith("/hesap/")
     ) {
-      return void route(req, res);
+      const request = Promise.resolve(route(req, res));
+      accountRequests.add(request);
+      void request
+        .finally(() => accountRequests.delete(request))
+        .catch(() => res.destroy());
+      return;
     }
     if (foreignOrigin(req) && req.method !== "GET")
       return res.writeHead(403).end();
@@ -218,7 +256,7 @@ export async function startLocal({
     db.close();
     throw error;
   }
-  const domain = "localhost:" + server.address().port;
+  domain = "localhost:" + server.address().port;
   admin = "admin." + domain;
   member = "u1." + domain;
   const internal = "http://127.0.0.1:" + models.address().port;
@@ -229,9 +267,11 @@ export async function startLocal({
     agentUrl: () => target,
     base: internal,
     local: true,
+    backup,
     canWork: () => !agentBlocked && agentAvailable(),
   });
   if (!agentBlocked) projects.schedule();
+  backup.schedule();
   const profiles = agentModelSetup({
     db,
     keys: [key],
@@ -249,6 +289,9 @@ export async function startLocal({
     modelEnv: config,
     githubRequest,
     projects,
+    backup,
+    drive,
+    driveCallback: "http://" + domain + "/hesap/drive/donus",
     scheme: "http",
     home: "/",
     agentUrl: () => target,
@@ -280,8 +323,10 @@ export async function startLocal({
         const closed = new Promise((resolve) => server.close(resolve));
         for (const socket of sockets) socket.destroy();
         await closed;
+        await Promise.allSettled([...accountRequests]);
         await profiles.close();
         await projects.close();
+        await backup.close();
         await closeModels();
         await stopBots();
         db.close();
@@ -304,8 +349,29 @@ function unavailable(res) {
 export function agentEnvironment(env) {
   return Object.fromEntries(
     Object.entries(env).filter(
-      ([name]) => !/^KLAS_(GITHUB|ADMIN|BOT)_/i.test(name),
+      ([name]) => !/^KLAS_(GITHUB|ADMIN|BOT|GOOGLE)_/i.test(name),
     ),
+  );
+}
+
+export function localDriveRedirect(method, path, domain) {
+  if (
+    method !== "GET" ||
+    typeof path !== "string" ||
+    path.length > 8192 ||
+    !path.startsWith("/hesap/drive/donus?")
+  )
+    return null;
+  const query = new URLSearchParams(path.slice(path.indexOf("?") + 1));
+  const state = query.get("state"),
+    code = query.get("code");
+  if (!/^[\w-]{43}$/.test(state || "") || !code || code.length > 2048)
+    return null;
+  return (
+    "http://admin." +
+    domain +
+    "/hesap/drive/donus?" +
+    new URLSearchParams({ state, code })
   );
 }
 

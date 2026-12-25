@@ -27,6 +27,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24.22.1"
+          cache: npm
+      - run: npm ci --ignore-scripts
       - run: node --test --test-concurrency=1 team/check.mjs team/check-plan.mjs
       - run: node team/check-stack.mjs
 

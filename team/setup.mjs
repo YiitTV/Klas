@@ -24,6 +24,9 @@ export function deployment(domain, count, env = process.env) {
       command: ["node", "server.mjs"],
       environment: {
         KLAS_DOMAIN: domain,
+        KLAS_DATA: "/data",
+        KLAS_GOOGLE_CLIENT_ID: "${KLAS_GOOGLE_CLIENT_ID:-}",
+        KLAS_GOOGLE_CLIENT_SECRET: "${KLAS_GOOGLE_CLIENT_SECRET:-}",
         KLAS_GITHUB_CLIENT_ID: "${KLAS_GITHUB_CLIENT_ID:-}",
         KLAS_GITHUB_CLIENT_SECRET: "${KLAS_GITHUB_CLIENT_SECRET:-}",
         KLAS_GITHUB_CLIENT_SECRET_FILE: "${KLAS_GITHUB_CLIENT_SECRET_FILE:-}",
@@ -57,6 +60,9 @@ export function deployment(domain, count, env = process.env) {
           "projects",
           "workspace",
           "project-log",
+          "google-drive",
+          "backup",
+          "backup-store",
         ].map((name) => `../${name}.mjs:/app/${name}.mjs:ro`),
       ],
     },
@@ -68,12 +74,19 @@ export function deployment(domain, count, env = process.env) {
     },
   };
   const appKey = env.KLAS_GITHUB_PRIVATE_KEY_FILE?.trim();
-  const secrets = appKey ? { klas_github_app: { file: appKey } } : undefined;
-  if (secrets) {
-    services.accounts.secrets = ["klas_github_app"];
-    services.accounts.environment.KLAS_GITHUB_PRIVATE_KEY_FILE =
-      "/run/secrets/klas_github_app";
-  }
+  const secrets = {};
+  const mountSecret = (name, path, variable) => {
+    if (!path) return;
+    secrets[name] = { file: path };
+    (services.accounts.secrets ??= []).push(name);
+    services.accounts.environment[variable] = "/run/secrets/" + name;
+  };
+  mountSecret("klas_github_app", appKey, "KLAS_GITHUB_PRIVATE_KEY_FILE");
+  mountSecret(
+    "klas_google_oauth",
+    env.KLAS_GOOGLE_CLIENT_SECRET_FILE?.trim(),
+    "KLAS_GOOGLE_CLIENT_SECRET_FILE",
+  );
   let caddy = `{
   admin off
 }
@@ -132,7 +145,7 @@ ${host} {
       services,
       networks,
       volumes,
-      ...(secrets ? { secrets } : {}),
+      ...(Object.keys(secrets).length ? { secrets } : {}),
     },
     caddy,
   };

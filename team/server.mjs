@@ -2,7 +2,8 @@ import { github, githubLogin, shortLived } from "./github.mjs";
 import { digest, secret } from "./accounts.mjs";
 import { botPage } from "./bots.mjs";
 import { createServer } from "node:http";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { join } from "node:path";
 import { board, boardStyles, devices, nav, report } from "./board.mjs";
 import { brief, week } from "./plan.mjs";
 import { usage } from "./weekly.mjs";
@@ -17,6 +18,8 @@ import { githubApp, ProjectError } from "./github-app.mjs";
 import { gitGateway } from "./git-gateway.mjs";
 import { projectService } from "./projects.mjs";
 import { projectJournal } from "./project-log.mjs";
+import { DriveError, driveClient } from "./google-drive.mjs";
+import { backupService } from "./backup.mjs";
 
 const cookie = "__Host-klas";
 // Lax, not Strict: the browser withholds Strict cookies on the redirect that
@@ -36,6 +39,9 @@ export function gateway({
   agentUrl = (slot) => "http://agent" + slot + ":8000",
   modelEnv = process.env,
   projects,
+  drive,
+  backup,
+  driveCallback,
   onMemberEnabled = () => {},
   onMemberClosed = () => {},
   now = Date.now,
@@ -48,6 +54,9 @@ export function gateway({
   const tickets = shortLived(now, 60000);
   const adminOrigin = scheme + "://" + hosts[0];
   const callback = adminOrigin + "/hesap/github/donus";
+  const driveReturn = driveCallback || adminOrigin + "/hesap/drive/donus";
+  const driveStates = shortLived(now, 600000, 32);
+  const driveCookie = "__Host-klas-drive";
   let emergencyUntil = 0;
   let emergencyAttempts = 0;
   const stateCookie = "__Host-klas-oauth";
@@ -68,7 +77,7 @@ export function gateway({
       res.writeHead(status, {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
-        "Referrer-Policy": req.url?.startsWith("/hesap/github")
+        "Referrer-Policy": /^\/hesap\/(?:github|drive)/.test(req.url || "")
           ? "no-referrer"
           : "same-origin",
         "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-ancestors 'self'; form-action 'self'; base-uri 'none'`,
@@ -266,6 +275,101 @@ export function gateway({
       if (!user) return send(401, login(admin, loginLink));
       const view = (html) =>
         page("Ekip", html, user).replace("</style>", boardStyles + "</style>");
+      if (path === "/hesap/drive" || path.startsWith("/hesap/drive/")) {
+        if (!admin) return send(403);
+        if (!drive || !backup) return send(404);
+        const privacy = { "Referrer-Policy": "no-referrer" };
+        const formatError = (error) =>
+          send(
+            400,
+            view(
+              '<p role="alert">' +
+                esc(
+                  error instanceof DriveError || error instanceof ProjectError
+                    ? error.message
+                    : "Drive işlemi tamamlanamadı.",
+                ) +
+                '</p><a href="/hesap">Hesaba dön</a>',
+            ),
+            privacy,
+          );
+        try {
+          if (path === "/hesap/drive/bagla" && !post) {
+            if (!drive.configured)
+              return send(
+                503,
+                view("<p>Google Drive yapılandırılmamış.</p>"),
+                privacy,
+              );
+            const browser = secret(),
+              verifier = secret();
+            const state = driveStates.add({
+              browser: digest(browser),
+              session: digest(id),
+              verifier,
+              generation: db.backups.auth()?.generation,
+            });
+            if (!state)
+              throw new DriveError(
+                "Çok fazla Drive bağlantısı başlatıldı. Biraz sonra tekrar deneyin.",
+              );
+            const challenge = createHash("sha256")
+              .update(verifier)
+              .digest("base64url");
+            return redirect(drive.authorize(state, challenge, driveReturn), {
+              ...privacy,
+              "Set-Cookie": transientCookie(driveCookie, browser, 600),
+            });
+          }
+          if (path === "/hesap/drive/donus" && !post) {
+            const browser = cookieValue(req, driveCookie);
+            const saved =
+              browser &&
+              driveStates.get(
+                query.get("state"),
+                (entry) =>
+                  entry.browser === digest(browser) &&
+                  entry.session === digest(id),
+                true,
+              );
+            const code = query.get("code");
+            if (!saved || !code || code.length > 2048)
+              throw new DriveError(
+                "Drive bağlantı isteği geçersiz veya süresi dolmuş.",
+              );
+            await drive.connect(
+              code,
+              saved.verifier,
+              driveReturn,
+              () =>
+                Boolean(db.session(0, id)) &&
+                db.backups.auth()?.generation === saved.generation,
+            );
+            backup.requestAll();
+            return redirect("/hesap", {
+              ...privacy,
+              "Set-Cookie": transientCookie(driveCookie, "", 0),
+            });
+          }
+          if (path === "/hesap/drive" && post) {
+            const op = (await body()).get("op");
+            if (op === "disconnect") {
+              driveStates.remove((entry) => entry.session === digest(id));
+              await drive.disconnect();
+            } else if (op === "now" || op === "verify") {
+              const authorization = db.backups.auth();
+              if (!authorization || authorization.reconnect)
+                throw new DriveError("Drive bağlantısı yenilenmeli.");
+              if (op === "now") backup.requestAll();
+              else backup.requestVerification();
+            } else return send(400);
+            return redirect("/hesap", privacy);
+          }
+          return send(404);
+        } catch (error) {
+          return formatError(error);
+        }
+      }
       const self =
         admin && user.github_id === oauth.adminId
           ? db.member(user.github_id)
@@ -277,7 +381,7 @@ export function gateway({
           hosts.slice(1).map((host) => scheme + "://" + host + "/hesap"),
           admin && Boolean(user.github_id) && user.github_id === oauth.adminId,
           self,
-        );
+        ) + (backup ? backup.panel() : "");
       const members = db.list().filter((m) => m.active);
       if (path === "/hesap/gunluk" && !post) {
         const project = db
@@ -586,10 +690,11 @@ if (
 async function start(command) {
   let db;
   let keys;
+  const dataDir = process.env.KLAS_DATA || "/data";
   try {
     keys = command === "acil" ? [] : JSON.parse(process.env.KLAS_KEYS);
     db = accounts(
-      "/data/klas.sqlite",
+      join(dataDir, "klas.sqlite"),
       keys.length,
       Date.now,
       command === "acil" ? {} : process.env,
@@ -608,6 +713,12 @@ async function start(command) {
     db.close();
   } else {
     const app = githubApp(process.env);
+    const drive = driveClient({
+      env: process.env,
+      dir: dataDir,
+      store: db.backups,
+    });
+    const backup = backupService({ db, app, drive });
     const agentUrl = (slot) => "http://agent" + slot + ":8000";
     const projects = projectService({
       db,
@@ -615,6 +726,7 @@ async function start(command) {
       keys,
       agentUrl,
       base: "http://accounts:8090",
+      backup,
     });
     const models = modelGateway({
       db,
@@ -634,14 +746,16 @@ async function start(command) {
       db,
       keys,
       agentUrl,
-      projects,
       baseUrl: "http://accounts:8090/v1",
     });
-    gateway({
+    const accountsServer = gateway({
       db,
       domain: process.env.KLAS_DOMAIN,
       keys,
       agentUrl,
+      projects,
+      drive,
+      backup,
       onMemberEnabled: profiles.start,
       onMemberClosed(slot) {
         profiles.stop(slot);
@@ -650,8 +764,31 @@ async function start(command) {
     }).listen(8080);
     for (const member of db.list())
       if (member.active) profiles.start(member.slot);
-    scheduleBots(db);
+    const stopBots = scheduleBots(db);
     projects.schedule();
+    backup.schedule();
+    let closing = false;
+    const close = async () => {
+      if (closing) return;
+      closing = true;
+      const closed = new Promise((resolve) => accountsServer.close(resolve));
+      const modelClosed = new Promise((resolve) => models.close(resolve));
+      const drained = models.abortRequests();
+      accountsServer.closeIdleConnections();
+      models.closeAllConnections();
+      await Promise.all([
+        closed,
+        modelClosed,
+        drained,
+        profiles.close(),
+        projects.close(),
+        backup.close(),
+        stopBots(),
+      ]);
+      db.close();
+    };
+    process.once("SIGTERM", close);
+    process.once("SIGINT", close);
   }
 }
 

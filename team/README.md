@@ -1,5 +1,16 @@
 # Klas ekip sunucusu
 
+## Aşama 6 · Google Drive yedeği
+
+1. Google Cloud’da proje oluşturun ve **Google Drive API**’yi etkinleştirin. OAuth izin ekranına yalnızca `https://www.googleapis.com/auth/drive.file` kapsamını ekleyin. İzin ekranı **Testing** durumundaysa yenileme jetonu yedi günde sona erer. Sürekli yedek için uygulamayı **In production** durumuna alın.
+2. **Web application** türünde OAuth istemcisi açın. Sunucuda dönüş adresi `https://admin.<alan-adı>/hesap/drive/donus`. Yerelde `http://localhost:8080/hesap/drive/donus` adresini kaydedin. Yerel portu değiştirirseniz Google’daki adresi de değiştirin. Klas yerel dönüşü yönetim adresine aktarır ve oturumu orada denetler.
+3. Hesap servisine `KLAS_GOOGLE_CLIENT_ID` ve `KLAS_GOOGLE_CLIENT_SECRET` veya `KLAS_GOOGLE_CLIENT_SECRET_FILE` verin. Dosya seçeneğini kullanırken kurulum dosyayı yalnızca hesap servisine bağlar. Mevcut Compose kurulumuna `google-drive.mjs`, `backup.mjs`, `backup-store.mjs` modüllerini de bağlayın. Yerelde ayarları `yerel.env` içinde yapın. Google sırrı tanımlıysa yerel ajan için diğer özel anahtarlarla aynı güven kuralı geçerlidir.
+4. Yönetici hesabından **Drive bağlantısı kur** seçeneğini kullanın. Yenileme jetonu SQLite’ta şifreli saklanır. `KLAS_DATA/drive.key` ve veritabanı birlikte korunmalıdır. Bağlantıyı kesmek Drive’daki yedeklere dokunmaz.
+
+Klas, kayıt ve geri dönüşlerden sonra üye dalını, kabulden sonra ana dalı GitHub’daki SHA üzerinden yedekler. **Güncel** klasöründe değişen dosyalar güncellenir ve GitHub’dan kaldırılanlar Drive çöp kutusuna taşınır. **Geçmiş** ZIP’leri normalde dal başına en fazla saatte bir, ayrıca her kabul ve geri dönüşte alınır. Normal ZIP’lerin son yedi günü saklanır. 7–90 günlük aralıkta günün son ZIP’i, daha eski kayıtlarda haftanın son ZIP’i saklanır. Kabul ve geri dönüş ZIP’leri korunur. **Yedeği doğrula** son ZIP’i indirir, kayıtlı dosyaların MD5 değerlerini karşılaştırır ve gerekli onarımları sıraya alır.
+
+Yedek tek yönlüdür. GitHub’da zaten bulunan dosyalar yedeğe dahil olabilir. Geri yüklemek için **Geçmiş** klasöründen ZIP’i indirin, içeriğini yeni bir gizli GitHub deposuna ekleyin, Klas GitHub App’ini depoya kurun ve depoyu projeye bağlayın. Drive içeriğini doğrudan çalışan üye dalına kopyalamayın.
+
 ## Aşama 4 · Ortak GitHub projeleri
 
 1. GitHub’da en az bir commit içeren, varsayılan dalı olan gizli bir depo oluşturun. İlk commit için **Add a README** seçeneğini işaretleyin. Klas GitHub App’ini yalnızca o depoya kurun.

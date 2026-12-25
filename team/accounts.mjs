@@ -1,4 +1,5 @@
 import { botStore } from "./runner.mjs";
+import { backupStore } from "./backup-store.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, createHash } from "node:crypto";
 import { change, emptyPlan } from "./plan.mjs";
@@ -93,6 +94,12 @@ export function accounts(
   );
   return {
     bots: botStore(db, plan, now, modelEnv),
+    backups: backupStore(db),
+    linkedRepos() {
+      return db
+        .prepare("SELECT * FROM project_repos ORDER BY project_id")
+        .all();
+    },
     logProject: log,
     projectLog(
       project,

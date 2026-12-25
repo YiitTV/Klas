@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import "./check-backup.mjs";
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import { modelClient, nvidiaEndpoint, nvidiaModel } from "./model.mjs";
@@ -8,6 +9,7 @@ import {
   rmSync,
   mkdirSync,
   writeFileSync,
+  unlinkSync,
 } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -402,6 +404,23 @@ test("real Git restores a previous tree and can restore the saved checkpoint wit
   const history = (await run("history")).history;
   assert.equal(history[0].sha, undo.sha);
   assert.equal(history[0].author, "ada");
+  unlinkSync(join(workspace, "credentials-private.json"));
+  write(".env", "fixture newer tracked");
+  const teammate = join(dir, "teammate");
+  git("worktree", "add", "-b", "main", teammate, target);
+  writeFileSync(join(teammate, "teammate.txt"), "upstream change");
+  git("-C", teammate, "add", "teammate.txt");
+  git("-C", teammate, "commit", "-m", "teammate change");
+  git("-C", teammate, "push", remote, "HEAD:refs/heads/main");
+  const updated = await run("update");
+  assert.equal(updated.saved, true);
+  assert.equal(
+    git("ls-remote", remote, "refs/heads/klas/u1").split("\t")[0],
+    updated.sha,
+  );
+  write("story.txt", "my next change");
+  const next = await run("save");
+  assert.deepEqual(next.files, ["story.txt"]);
 });
 
 test("project journal survives detach and restart and safely paginates and exports real events", (t) => {
@@ -466,6 +485,7 @@ test("project journal survives detach and restart and safely paginates and expor
   );
   assert.equal((report.match(/^- /gm) || []).length, 26);
   assert.ok(!report.includes("<img") && !report.includes("[evil]("));
+  assert.ok(report.includes("\\[evil\\]") && !report.includes("&#"));
   assert.ok(report.indexOf("evil") < report.indexOf("Kayıt 2"));
 });
 
@@ -1149,6 +1169,8 @@ test("owner activation, isolated sessions, read-only admin history and logout", 
     db,
     domain: "klas.test",
     keys: ["first", "second"],
+    drive: { configured: true },
+    backup: { panel: () => "<p>Drive test panel</p>" },
     request: async (url, opts) => {
       calls.push([url.toString(), opts.headers["X-Session-API-Key"]]);
       return Response.json({
@@ -1340,6 +1362,15 @@ test("owner activation, isolated sessions, read-only admin history and logout", 
   assert.equal((await call("u1", plan, ada.cookie, change)).status, 303);
   const draft = await call("u1", "/hesap/taslak?proje=1&gorev=1", ada.cookie);
   const journal = "/hesap/gunluk?proje=1";
+  assert.equal(
+    (await call("u1", "/hesap/drive/bagla", ada.cookie)).status,
+    403,
+  );
+  assert.equal(
+    (await call("u1", "/hesap/drive", ada.cookie, { op: "disconnect" })).status,
+    403,
+  );
+  assert.equal((await call("admin", "/hesap/drive/donus?code=x")).status, 401);
   assert.equal((await call("u1", journal)).status, 401);
   assert.equal((await call("u2", journal, ada.cookie)).status, 401);
   assert.match(
