@@ -16,6 +16,27 @@ const root = mkdtempSync(
 const { compose, caddy } = deployment("klas.localhost", 2);
 compose.name = "klas-check-" + randomBytes(6).toString("hex");
 compose.services.edge.ports = ["127.0.0.1:19443:443"];
+// The temporary account container uses a fake GitHub provider.
+compose.services.accounts.command = [
+  "node",
+  "--input-type=module",
+  "-e",
+  `
+  import {accounts} from "./accounts.mjs";
+  import {gateway} from "./server.mjs";
+  import {writeFileSync} from "node:fs";
+  const keys=JSON.parse(process.env.KLAS_KEYS);
+  const db=accounts("/data/klas.sqlite",keys.length);
+  gateway({db,domain:process.env.KLAS_DOMAIN,keys,
+    githubEnv:{KLAS_ADMIN_GITHUB_ID:"100",KLAS_GITHUB_CLIENT_ID:"fake",KLAS_GITHUB_CLIENT_SECRET:"fake"},
+    githubRequest:async (url,options)=>{
+      if(url==="https://github.com/login/oauth/access_token")return Response.json({access_token:options.body.get("code")});
+      const owner=options.headers.Authorization==="Bearer owner";
+      return Response.json({login:owner?"owner":"ada",id:owner?100:101,type:"User"});
+    },
+  }).listen(8080);
+`,
+];
 for (const name of ["agent1", "agent2"]) {
   const svc = compose.services[name];
   svc.image = "node:24-slim";
@@ -72,6 +93,7 @@ function call(prefix, path, cookie = "", form) {
             status: res.statusCode,
             body,
             cookie: res.headers["set-cookie"]?.[0]?.split(";")[0],
+            headers: res.headers,
           }),
         );
       },
@@ -97,31 +119,28 @@ try {
     }
     await delay(1000);
   }
-  const code = docker(
-    "exec",
-    "-T",
-    "accounts",
-    "node",
-    "server.mjs",
-    "bootstrap",
-  ).trim();
-  const password = randomBytes(24).toString("hex");
-  const owner = await call("admin", "/hesap/giris", "", {
-    name: "admin",
-    password,
-    code,
-  });
+  async function login(code) {
+    const start = await call("admin", "/hesap/github");
+    assert.equal(start.status, 303);
+    const state = new URL(start.headers.location).searchParams.get("state");
+    return call(
+      "admin",
+      "/hesap/github/donus?" + new URLSearchParams({ state, code }),
+      start.cookie,
+    );
+  }
+  const owner = await login("owner");
   assert.equal(owner.status, 303);
   const invitation = await call("admin", "/hesap/davet", owner.cookie, {
     name: "ada",
   });
   assert.equal(invitation.status, 201);
-  const token = invitation.body.match(/<code>([\w-]{43})<\/code>/)[1];
-  const user = await call("u1", "/hesap/giris", "", {
-    name: "ada",
-    password,
-    code: token,
-  });
+  const member = await login("ada");
+  const destination = new URL(member.headers.location);
+  const landing = await call("u1", destination.pathname + destination.search);
+  assert.equal(landing.status, 303);
+  assert.equal((await call("u1", "/hesap/gecis", landing.cookie)).status, 200);
+  const user = await call("u1", "/hesap/gecis", landing.cookie, {});
   assert.equal(user.status, 303);
   assert.equal((await call("u1", "/canvas/", user.cookie)).body, "agent1");
   for (const path of [

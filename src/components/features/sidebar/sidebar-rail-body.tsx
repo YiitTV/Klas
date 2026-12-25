@@ -505,14 +505,7 @@ export function SidebarRailBody({
             <AgentCanvasVersionTile hideWhenUpToDate />
             {typeof window !== "undefined" &&
               "__KLAS_TEAM__" in window &&
-              window.__KLAS_TEAM__ === true && (
-                <a
-                  className="rounded-md px-2 py-1 text-sm text-text-secondary hover:bg-surface hover:text-contrast"
-                  href="/hesap"
-                >
-                  {t(I18nKey.KLAS$ACCOUNT)}
-                </a>
-              )}
+              window.__KLAS_TEAM__ === true && <TeamPanel />}
             <BackendSelector
               sidebarCollapsed={collapsed}
               openUpward
@@ -522,5 +515,54 @@ export function SidebarRailBody({
         </>
       ) : null}
     </div>
+  );
+}
+
+function TeamPanel() {
+  const panel = React.useRef<HTMLDialogElement>(null);
+  const [path, setPath] = React.useState("");
+  return (
+    <>
+      <div className="flex flex-wrap gap-1">
+        {[
+          ["Hesabım", ""],
+          ["Projeler", "/plan"],
+          ["Botlar", "/bot"],
+          ["Haftalık özet", "/hafta"],
+        ].map(([label, route]) => (
+          <button
+            type="button"
+            key={label}
+            className="rounded-md px-2 py-1 text-sm text-text-secondary hover:bg-surface hover:text-contrast"
+            onClick={() => {
+              setPath("/hesap" + route);
+              panel.current?.showModal();
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <dialog
+        ref={panel}
+        onClose={() => setPath("")}
+        aria-label="Ekip paneli"
+        className="m-auto w-[min(920px,96vw)] rounded-xl bg-surface text-contrast backdrop:bg-black/60"
+      >
+        <div className="flex justify-between items-center px-4 py-2">
+          <strong>Klas</strong>
+          <button type="button" onClick={() => panel.current?.close()}>
+            Sohbete dön
+          </button>
+        </div>
+        {path && (
+          <iframe
+            title="Hesap ve ekip"
+            src={path}
+            className="w-full h-[80vh] border-0"
+          />
+        )}
+      </dialog>
+    </>
   );
 }

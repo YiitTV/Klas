@@ -11,30 +11,38 @@ export function page(title, content, user) {
   return `<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · Klas</title>
 <style>
 *{box-sizing:border-box}body{margin:0;color:#eef3f0;background:#0b0e0c;font:16px/1.55 system-ui,sans-serif}header,main{max-width:900px;margin:auto;padding:24px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}header{border-bottom:1px solid #29332d}header b{font-size:22px;letter-spacing:-1px}b i{font-style:normal;color:#71ec72}h1{font-size:clamp(25px,4vw,34px);letter-spacing:-.04em;line-height:1.2;margin:18px 0}h2{font-size:18px;margin:26px 0 12px}a{color:#91ed97;text-underline-offset:4px}p,small,summary{color:#b5c3bb}input,button,.button{font:inherit;padding:11px 14px;border-radius:10px;border:1px solid #39483f}input{display:block;width:100%;background:#151b17;color:inherit;margin:6px 0 18px}button,.button{background:#7aec79;color:#0b1a0d;border:none;font-weight:600;cursor:pointer;text-decoration:none}button:hover,.button:hover{background:#99f5a2}header button{background:#1f2923;color:#e4ece7;font-size:14px}label{font-size:14px}.login{max-width:400px;margin:7vh auto}.login button{width:100%}.row,article{padding:16px 0;border-bottom:1px solid #29332d}article p{white-space:pre-wrap;margin:6px 0;color:inherit}main{overflow-wrap:anywhere}code{display:block;background:#16271c;padding:12px;color:#b2ffc0;user-select:all;font-size:15px}details{margin:18px 0}summary{cursor:pointer}form{margin:0}time{font-size:13px;color:#adc1b5}
-</style><header><b><i>K</i>las</b>${user ? `<form method="post" action="/hesap/cikis">${esc(user.name)} &nbsp; <button>Çıkış yap</button></form>` : ""}</header><main>${content}</main></html>`;
+</style><header><b><i>K</i>las</b>${user ? `<form method="post" target="_top" action="/hesap/cikis">${esc(user.name)} &nbsp; <button>Çıkış yap</button></form>` : ""}</header><main>${content}</main></html>`;
 }
 
-export function login(admin, error = false) {
+export function login(admin, link, message = "") {
   return page(
     "Giriş",
     `<section class="login"><h1>${admin ? "Yönetici girişi" : "Klas’a giriş yap"}</h1>
   <p>${admin ? "Ekip hesaplarını ve sohbetleri yönetin." : "Yalnızca kendi sohbetlerinizi görebilirsiniz. Ekip yöneticisi tüm sohbetleri okuyabilir."}</p>
-  ${error ? '<p role="alert">Giriş yapılamadı. Bilgilerinizi kontrol edin veya bir dakika sonra tekrar deneyin.</p>' : ""}
-  <form method="post" action="/hesap/giris">
-  <label>Kullanıcı adı<input name="name" autocomplete="username" required ${admin ? 'value="admin" readonly' : ""}></label>
-  <label>Parola<input type="password" name="password" minlength="12" maxlength="256" autocomplete="current-password" required></label>
-  <details ${error ? "open" : ""}><summary>İlk girişte hesabı etkinleştir</summary>
-  <p>Yukarıya en az 12 karakterli yeni parolanızı yazın ve tek kullanımlık kodu girin.</p>
-  <label>Etkinleştirme kodu<input name="code" autocomplete="off"></label></details>
-  <button>Devam et</button></form></section>`,
+  ${message ? `<p role="alert">${esc(message)}</p>` : ""}
+  ${link ? `<a class="button" target="_top" href="${esc(link)}">GitHub ile giriş yap</a>` : "<p>GitHub girişi yapılandırılmamış</p>"}
+  ${admin ? '<p><a href="/hesap/acil">Acil giriş</a></p>' : ""}</section>`,
   );
 }
 
-export function dashboard(users, notice = "") {
+export function dashboard(users, notice = "", links, canAddSelf, self) {
+  const action = (op, label, slot = "") =>
+    `<form method="post" action="/hesap/uyeler"><input type="hidden" name="op" value="${op}"><input type="hidden" name="slot" value="${slot}"><button>${label}</button></form>`;
   return `<h1>Ekip hesapları</h1><p>Bir üyeyi seçerek sohbetlerini salt okunur görüntüleyin.</p>
-  ${users.map((u) => `<div class="row"><strong>${esc(u.name)}</strong>${u.active ? `<a href="/hesap/sohbetler?uye=${u.slot}">Sohbetleri gör</a>` : "<small>Etkinleştirme bekleniyor</small>"}</div>`).join("") || "<p>Henüz üye yok.</p>"}
-  <h2>Üye davet et</h2><form method="post" action="/hesap/davet"><label>Kullanıcı adı<input required name="name" placeholder="Ör. deniz" maxlength="32"></label><button>Davet oluştur</button></form>
-  <p>Bekleyen bir üyenin adını tekrar girerseniz eski kod geçersiz olur.</p>${notice}`;
+  ${self?.active >= 0 ? action("workspace", "Sohbetlerim") : canAddSelf && !self ? action("self", "Kendime çalışma alanı aç") : ""}
+  ${
+    users
+      .map(
+        (u) => `<div class="row"><strong>${esc(u.name)}</strong>
+    ${u.status === 0 ? "<small>İlk giriş bekleniyor</small>" : u.status === -1 ? "<small>Erişim kapalı</small>" : ""}
+    ${u.status !== 0 ? `<a href="/hesap/sohbetler?uye=${u.slot}">Sohbetleri gör</a>` : ""}
+    ${u.status !== -1 ? `<a href="${esc(links[u.slot - 1])}">Üye bağlantısı</a>` : ""}
+    ${u.status === 0 ? action("remove", "Daveti sil", u.slot) : u.active ? action("close", "Erişimi kapat", u.slot) : action("open", "Erişimi aç", u.slot)}</div>`,
+      )
+      .join("") || "<p>Henüz üye yok.</p>"
+  }
+  <h2>Üye davet et</h2><form method="post" action="/hesap/davet"><label>GitHub kullanıcı adı<input required name="name" maxlength="39"></label><button>Davet et</button></form>
+  ${notice}`;
 }
 
 export function history(member, id, data) {

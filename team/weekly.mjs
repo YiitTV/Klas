@@ -2,7 +2,13 @@ import { countUsage } from "./plan.mjs";
 
 // Read only the account's own agent. Never send conversation content to the
 // weekly page. Fail visibly instead of reporting a truncated total as exact.
-export async function usage(member, key, range, request = fetch) {
+export async function usage(
+  member,
+  key,
+  range,
+  request = fetch,
+  base = "http://agent" + member.slot + ":8000",
+) {
   const signal = AbortSignal.timeout(12000);
   let budget = 100;
   const totals = {
@@ -17,9 +23,7 @@ export async function usage(member, key, range, request = fetch) {
     const seen = new Set();
     do {
       if (!budget-- || signal.aborted) throw Error("limit");
-      const url = new URL(
-        "http://agent" + member.slot + ":8000/api/conversations/" + path,
-      );
+      const url = new URL("/api/conversations/" + path, base);
       url.search = new URLSearchParams({ limit: "50", ...params }).toString();
       if (cursor) url.searchParams.set("page_id", cursor);
       const res = await request(url, {

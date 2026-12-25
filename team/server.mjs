@@ -1,3 +1,5 @@
+import { github, githubLogin, shortLived } from "./github.mjs";
+import { digest, secret } from "./accounts.mjs";
 import { botPage } from "./bots.mjs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
@@ -9,25 +11,56 @@ import { accounts, lifetime } from "./accounts.mjs";
 import { page, login, dashboard, history, esc } from "./pages.mjs";
 
 const cookie = "__Host-klas";
+// Lax, not Strict: the browser withholds Strict cookies on the redirect that
+// follows a GitHub sign-in. Every POST is checked against its Origin instead.
 const sessionCookie = (id, age) =>
-  `${cookie}=${id}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${age}`;
+  `${cookie}=${id}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${age}`;
 
-export function gateway({ db, domain, keys, request = fetch }) {
+export function gateway({
+  db,
+  domain,
+  keys,
+  request = fetch,
+  githubEnv = process.env,
+  githubRequest = fetch,
+  scheme = "https",
+  home = "/canvas/",
+  agentUrl = (slot) => "http://agent" + slot + ":8000",
+  onMemberClosed = () => {},
+  now = Date.now,
+}) {
   const hosts = ["admin", ...keys.map((_, i) => "u" + (i + 1))].map(
     (prefix) => prefix + "." + domain,
   );
+  const oauth = github(githubEnv, githubRequest);
+  const states = shortLived(now, 600000);
+  const tickets = shortLived(now, 60000);
+  const adminOrigin = scheme + "://" + hosts[0];
+  const callback = adminOrigin + "/hesap/github/donus";
+  let emergencyUntil = 0;
+  let emergencyAttempts = 0;
+  const stateCookie = "__Host-klas-oauth";
+  const ticketCookie = "__Host-klas-transfer";
+  const transientCookie = (name, value, age) =>
+    name +
+    "=" +
+    value +
+    "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=" +
+    age;
   return createServer(async (req, res) => {
     const host = req.headers.host;
     const slot = hosts.indexOf(host);
     const admin = slot === 0;
     const nonce = randomBytes(18).toString("base64");
-    const origin = "https://" + host;
+    const origin = scheme + "://" + host;
     const send = (status, body = "", headers = {}) => {
       res.writeHead(status, {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
-        "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'`,
+        "Referrer-Policy": req.url?.startsWith("/hesap/github")
+          ? "no-referrer"
+          : "same-origin",
+        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-ancestors 'self'; form-action 'self'; base-uri 'none'`,
         "X-Content-Type-Options": "nosniff",
         ...headers,
       });
@@ -40,9 +73,7 @@ export function gateway({ db, domain, keys, request = fetch }) {
         return send(403);
       const { pathname: path, searchParams: query } = new URL(req.url, origin);
       if (req.headers.origin && req.headers.origin !== origin) return send(403);
-      const id = (req.headers.cookie || "").match(
-        /(?:^|;\s*)__Host-klas=([\w-]{43})(?:;|$)/,
-      )?.[1];
+      const id = sessionId(req);
       const user = db.session(slot, id);
       if (path === "/internal-check") {
         if (!user) return redirect("/hesap");
@@ -69,24 +100,171 @@ export function gateway({ db, domain, keys, request = fetch }) {
         }
         return new URLSearchParams(Buffer.concat(parts).toString());
       };
-      if (post && path === "/hesap/giris") {
-        const form = await body();
-        const token = await db.authenticate(
-          slot,
-          form.get("name"),
-          form.get("password"),
-          form.get("code")?.trim(),
-          req.headers["user-agent"],
-        );
-        if (!token) return send(401, login(admin, true));
+      const loginLink = oauth.configured ? adminOrigin + "/hesap/github" : "";
+      const loginError = (status, message) =>
+        send(status, login(admin, loginLink, message));
+      const open = (token, location, clearCookie) => {
         if (user) db.logout(id);
-        return redirect(admin ? "/hesap" : "/canvas/", {
-          "Set-Cookie": sessionCookie(token, lifetime),
+        const cookies = [sessionCookie(token, lifetime)];
+        if (clearCookie) cookies.push(transientCookie(clearCookie, "", 0));
+        return redirect(location, { "Set-Cookie": cookies });
+      };
+      const transfer = (memberSlot, githubId, name, headers = {}) => {
+        const ticket = tickets.add({ slot: memberSlot, githubId, name });
+        if (!ticket)
+          return loginError(
+            429,
+            "Çok fazla bekleyen giriş var. Biraz sonra tekrar deneyin.",
+          );
+        return redirect(
+          scheme + "://" + hosts[memberSlot] + "/hesap/gecis?bilet=" + ticket,
+          { ...headers, "Referrer-Policy": "no-referrer" },
+        );
+      };
+      if (path === "/hesap/github" || path === "/hesap/github/donus") {
+        if (!admin || post) return send(403);
+        if (!oauth.configured) return send(503, login(admin, ""));
+        if (path === "/hesap/github") {
+          const browser = secret();
+          const verifier = secret();
+          const state = states.add({ browser: digest(browser), verifier });
+          if (!state)
+            return loginError(
+              429,
+              "Çok fazla bekleyen giriş var. Biraz sonra tekrar deneyin.",
+            );
+          return redirect(oauth.authorize(state, verifier, callback), {
+            "Set-Cookie": transientCookie(stateCookie, browser, 600),
+            "Referrer-Policy": "no-referrer",
+          });
+        }
+        const browser = cookieValue(req, stateCookie);
+        const pending =
+          browser &&
+          states.get(
+            query.get("state"),
+            (entry) => entry.browser === digest(browser),
+            true,
+          );
+        const code = query.get("code");
+        if (!pending || !code || code.length > 1024)
+          return loginError(
+            403,
+            "GitHub giriş isteği geçersiz veya süresi dolmuş.",
+          );
+        let profile;
+        try {
+          profile = await oauth.exchange(code, pending.verifier, callback);
+        } catch {
+          return loginError(
+            502,
+            "GitHub ile giriş tamamlanamadı. Tekrar deneyin.",
+          );
+        }
+        const target = db.identify(profile, oauth.adminId);
+        if (target === null)
+          return loginError(
+            403,
+            "Bu GitHub hesabı davetli değil. Ekip yöneticine kullanıcı adını ilet.",
+          );
+        if (target === 0)
+          return open(
+            db.open(0, req.headers["user-agent"]),
+            "/hesap",
+            stateCookie,
+          );
+        return transfer(target, profile.id, profile.login, {
+          "Set-Cookie": transientCookie(stateCookie, "", 0),
         });
       }
-      if (!user) return send(401, login(admin));
+      if (path === "/hesap/gecis") {
+        if (admin) return send(403);
+        const matches = (entry) => entry.slot === slot;
+        if (!post && query.has("bilet")) {
+          const token = query.get("bilet");
+          const headers = { "Referrer-Policy": "no-referrer" };
+          if (!tickets.get(token, matches))
+            return send(
+              403,
+              login(
+                admin,
+                loginLink,
+                "Geçiş bileti geçersiz veya süresi dolmuş.",
+              ),
+              headers,
+            );
+          return redirect("/hesap/gecis", {
+            ...headers,
+            "Set-Cookie": transientCookie(ticketCookie, token, 60),
+          });
+        }
+        const entry = tickets.get(
+          cookieValue(req, ticketCookie),
+          matches,
+          post,
+        );
+        if (!entry)
+          return loginError(403, "Geçiş bileti geçersiz veya süresi dolmuş.");
+        if (post) {
+          const token = db.open(
+            slot,
+            req.headers["user-agent"],
+            entry.githubId,
+          );
+          return token
+            ? open(token, home, ticketCookie)
+            : loginError(403, "Bu çalışma alanına erişim kapalı.");
+        }
+        return send(
+          200,
+          page(
+            "Geçiş",
+            `<section class="login"><form method="post" action="/hesap/gecis"><button>${esc(entry.name)} olarak devam et</button></form></section>`,
+          ),
+        );
+      }
+      if (path === "/hesap/acil") {
+        if (!admin) return send(403);
+        if (post) {
+          if (now() >= emergencyUntil) {
+            emergencyUntil = now() + 60000;
+            emergencyAttempts = 0;
+          }
+          if (++emergencyAttempts > 8)
+            return loginError(429, "Bir dakika bekleyip tekrar deneyin.");
+          const token = db.emergency(
+            (await body()).get("code")?.trim(),
+            req.headers["user-agent"],
+          );
+          if (token) return open(token, "/hesap");
+          return loginError(
+            403,
+            "Acil giriş kodu geçersiz veya süresi dolmuş.",
+          );
+        }
+        return send(
+          200,
+          page(
+            "Acil giriş",
+            `<section class="login"><h1>Acil yönetici girişi</h1><form method="post" action="/hesap/acil"><label>Acil giriş kodu<input name="code" type="password" required autocomplete="off"></label><button>Giriş yap</button></form></section>`,
+          ),
+        );
+      }
+      if (!user) return send(401, login(admin, loginLink));
       const view = (html) =>
         page("Ekip", html, user).replace("</style>", boardStyles + "</style>");
+      const self =
+        admin && user.github_id === oauth.adminId
+          ? db.member(user.github_id)
+          : null;
+      const panel = (notice) =>
+        dashboard(
+          db.list(),
+          notice,
+          hosts.slice(1).map((host) => scheme + "://" + host + "/hesap"),
+          admin && Boolean(user.github_id) && user.github_id === oauth.adminId,
+          self,
+        );
       const members = db.list().filter((m) => m.active);
       if (path === "/hesap/bot") {
         const screen = (note) =>
@@ -151,7 +329,7 @@ export function gateway({ db, domain, keys, request = fetch }) {
             const old=sessionStorage.getItem(key);
             if(old && !confirm("Mevcut taslağın sonuna proje bilgileri eklensin mi?"))return;
             sessionStorage.setItem(key,(old?old+"\\n\\n":"")+document.getElementById("draft").value);
-            location.assign("/canvas/");
+            window.top.location.assign(${JSON.stringify(home).replaceAll("<", "\\u003c")});
           }catch{document.getElementById("notice").textContent="Taslak kaydedilemedi. Metni kopyalayın."}
         }</script>`,
           ),
@@ -170,7 +348,9 @@ export function gateway({ db, domain, keys, request = fetch }) {
         const rows = await Promise.all(
           members
             .filter((m) => admin || m.slot === slot)
-            .map((m) => usage(m, keys[m.slot - 1], range, request)),
+            .map((m) =>
+              usage(m, keys[m.slot - 1], range, request, agentUrl(m.slot)),
+            ),
         );
         return send(200, view(report(slot, range, rows, db.plan(), previous)));
       }
@@ -187,27 +367,57 @@ export function gateway({ db, domain, keys, request = fetch }) {
           view(
             nav(slot) +
               (admin
-                ? dashboard(db.list())
-                : '<h1>Hesabım</h1><a class="button" href="/canvas/">Sohbetleri aç</a>'),
+                ? panel()
+                : `<h1>Hesabım</h1><a class="button" target="_top" href="${esc(home)}">Sohbetleri aç</a>`),
           ),
         );
       }
       if (!admin) return send(403);
-      if (post && path === "/hesap/davet") {
-        const name = (await body()).get("name")?.trim() || "";
-        const invite = db.invite(name);
-        const detail = invite
-          ? `<h2>${esc(name)} için davet</h2><p>Bağlantı ve kodu yalnızca bu kişiye iletin. Kod 24 saat geçerlidir.</p><code>https://${hosts[invite.slot]}/hesap</code><code>${invite.code}</code>`
-          : "<p>Kullanıcı adı alınmış, geçersiz veya kontenjan dolu. Küçük Latin harfiyle başlayın ve 3–32 karakter kullanın.</p>";
-        return send(
-          invite ? 201 : 400,
-          view(nav(slot) + dashboard(db.list(), detail)),
-        );
+      if (post && ["/hesap/davet", "/hesap/uyeler"].includes(path)) {
+        const form = await body();
+        const notice = (status, message) =>
+          send(status, view(nav(slot) + panel("<p>" + esc(message) + "</p>")));
+        if (path === "/hesap/uyeler") {
+          const op = form.get("op");
+          if (op === "workspace" && self && self.active !== -1)
+            return transfer(self.slot, user.github_id, user.name);
+          if (op === "self") {
+            if (!user.github_id || user.github_id !== oauth.adminId)
+              return send(403);
+            return add({ id: user.github_id, login: user.name });
+          }
+          const memberSlot = Number(form.get("slot"));
+          if (!db.updateMember(memberSlot, op))
+            return notice(400, "Üye durumu değiştirilemedi.");
+          if (op === "close" || op === "remove")
+            tickets.remove((entry) => entry.slot === memberSlot);
+          if (op === "close") onMemberClosed(memberSlot);
+          return redirect("/hesap");
+        }
+        const name = form.get("name")?.trim() || "";
+        if (name.length > 39 || !githubLogin.test(name))
+          return notice(400, "Geçerli bir GitHub kullanıcı adı girin.");
+        let profile;
+        try {
+          profile = await oauth.lookup(name);
+        } catch {
+          return notice(502, "GitHub’a ulaşılamadı. Tekrar deneyin.");
+        }
+        if (!profile) return notice(404, "GitHub kullanıcısı bulunamadı.");
+        return add(profile);
+        function add(profile) {
+          const result = db.invite(profile);
+          if (result.error === "duplicate")
+            return notice(409, "Bu GitHub hesab? zaten ekli.");
+          if (result.error === "full")
+            return notice(409, "Üye kontenjanı dolu.");
+          return notice(201, profile.login + " ekibe eklendi.");
+        }
       }
       if (!post && path === "/hesap/sohbetler") {
         const member = db
           .list()
-          .find((u) => u.active && String(u.slot) === query.get("uye"));
+          .find((u) => u.status !== 0 && String(u.slot) === query.get("uye"));
         const conversation = query.get("id") || "";
         if (
           !member ||
@@ -216,10 +426,9 @@ export function gateway({ db, domain, keys, request = fetch }) {
         )
           return send(404);
         const endpoint = new URL(
-          "http://agent" +
-            member.slot +
-            ":8000/api/conversations/" +
+          "/api/conversations/" +
             (conversation ? conversation + "/events/search" : "search"),
+          agentUrl(member.slot),
         );
         endpoint.searchParams.set("limit", "50");
         if (query.get("sayfa"))
@@ -253,21 +462,74 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const keys = JSON.parse(process.env.KLAS_KEYS);
-  const db = accounts("/data/klas.sqlite", keys.length);
-  if (process.argv[2] === "bootstrap") {
-    console.log(db.bootstrap() ?? "Yönetici zaten etkin.");
+  const command = process.argv[2];
+  if (command && command !== "acil") {
+    console.error(
+      "Geçersiz hesap servisi komutu. Acil giriş için acil komutunu kullanın.",
+    );
+    process.exitCode = 1;
+  } else {
+    start(command);
+  }
+}
+
+function start(command) {
+  let db;
+  let keys;
+  try {
+    keys = command === "acil" ? [] : JSON.parse(process.env.KLAS_KEYS);
+    db = accounts(
+      "/data/klas.sqlite",
+      keys.length,
+      Date.now,
+      command === "acil" ? {} : process.env,
+    );
+  } catch (error) {
+    console.error(
+      error.message.startsWith("Eski Klas")
+        ? error.message
+        : "Klas veritabanı açılamadı.",
+    );
+    process.exitCode = 1;
+    return;
+  }
+  if (command === "acil") {
+    console.log(db.issueEmergency());
     db.close();
   } else {
     gateway({ db, domain: process.env.KLAS_DOMAIN, keys }).listen(8080);
-    async function schedule() {
-      try {
-        await db.bots.tick();
-      } catch {
-        console.error("Bot zamanlayıcısı çalışmadı.");
-      }
-      setTimeout(schedule, 30000).unref();
-    }
-    void schedule();
+    scheduleBots(db);
   }
+}
+
+function cookieValue(req, name) {
+  return (req.headers.cookie || "")
+    .split(/;\s*/)
+    .find((part) => part.startsWith(name + "="))
+    ?.slice(name.length + 1);
+}
+export function sessionId(req) {
+  const id = cookieValue(req, cookie);
+  return /^[\w-]{43}$/.test(id || "") ? id : undefined;
+}
+export function scheduleBots(db) {
+  let stopped = false;
+  let timer;
+  let running;
+  const tick = () => {
+    running = Promise.resolve()
+      .then(() => db.bots.tick())
+      .catch(() => {
+        console.error("Bot zamanlayıcısı çalışmadı.");
+      })
+      .finally(() => {
+        if (!stopped) timer = setTimeout(tick, 30000).unref();
+      });
+  };
+  tick();
+  return async () => {
+    stopped = true;
+    clearTimeout(timer);
+    await running;
+  };
 }

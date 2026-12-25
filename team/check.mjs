@@ -1,10 +1,342 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
+import { modelClient, nvidiaEndpoint, nvidiaModel } from "./model.mjs";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { agentEnvironment, startLocal } from "./local.mjs";
 import { once } from "node:events";
 import { accounts, lifetime } from "./accounts.mjs";
 import { gateway } from "./server.mjs";
 import { deployment } from "./setup.mjs";
+import { github } from "./github.mjs";
+
+const githubEnv = {
+  KLAS_ADMIN_GITHUB_ID: "100",
+  KLAS_GITHUB_CLIENT_ID: "fake-app-id",
+  KLAS_GITHUB_CLIENT_SECRET: "private-test-secret",
+};
+const people = {
+  owner: { id: 100, login: "owner", type: "User" },
+  ada: { id: 101, login: "ada", type: "User" },
+  can: { id: 102, login: "can", type: "User" },
+  renamed: { id: 101, login: "new-ada", type: "User" },
+  other: { id: 999, login: "new-ada", type: "User" },
+  candidate: { id: 103, login: "candidate", type: "User" },
+  bot: { id: 104, login: "bot", type: "Bot" },
+};
+const exchanges = [];
+async function fakeGitHub(url, options) {
+  assert.equal(options.redirect, "error");
+  assert.ok(options.signal instanceof AbortSignal);
+  if (url === "https://github.com/login/oauth/access_token") {
+    exchanges.push(options.body);
+    const code = options.body.get("code");
+    if (code === "timeout")
+      throw new DOMException("private-test-secret", "TimeoutError");
+    if (code === "bad")
+      return Response.json({ error: "private-test-secret" }, { status: 502 });
+    return Response.json({ access_token: "private-test-token-" + code });
+  }
+  if (url === "https://api.github.com/user")
+    return Response.json(
+      people[
+        options.headers.Authorization.replace("Bearer private-test-token-", "")
+      ],
+    );
+  assert.ok(url.startsWith("https://api.github.com/users/"));
+  const name = url.split("/").at(-1);
+  if (name === "offline") throw Error("private-test-secret");
+  return people[name]
+    ? Response.json(people[name])
+    : new Response(null, { status: 404 });
+}
+const sessionCookie = (res) => res.headers["set-cookie"]?.[0]?.split(";")[0];
+async function begin(call) {
+  const started = await call("admin", "/hesap/github");
+  assert.equal(started.status, 303);
+  assert.match(
+    started.headers["set-cookie"][0],
+    /^__Host-.*Secure; HttpOnly; SameSite=Lax; Max-Age=600/,
+  );
+  const query = new URL(started.headers.location).searchParams;
+  return {
+    state: query.get("state"),
+    challenge: query.get("code_challenge"),
+    cookie: sessionCookie(started),
+  };
+}
+function complete(call, flow, code, state = flow.state) {
+  const query = new URLSearchParams({ code, ...(state ? { state } : {}) });
+  return call("admin", "/hesap/github/donus?" + query, flow.cookie);
+}
+async function accept(call, result, host = "u1") {
+  const url = new URL(result.headers.location);
+  const landing = await call(host, url.pathname + url.search);
+  assert.equal(landing.headers["referrer-policy"], "no-referrer");
+  assert.equal(landing.status, 303);
+  const ticket = sessionCookie(landing);
+  const confirmation = await call(host, landing.headers.location, ticket);
+  assert.match(confirmation.body, /olarak devam et/);
+  assert.equal(confirmation.headers["set-cookie"], undefined);
+  const session = await call(host, "/hesap/gecis", ticket, {});
+  return { ...session, cookie: sessionCookie(session), ticket };
+}
+
+test("an old account schema is rejected without altering its bytes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "klas-legacy-test-"));
+  try {
+    const file = join(dir, "accounts.sqlite");
+    const old = new DatabaseSync(file);
+    old.exec(
+      "CREATE TABLE users(slot INTEGER, name TEXT); INSERT INTO users VALUES(0,'old');",
+    );
+    old.close();
+    const before = readFileSync(file);
+    assert.throws(() => accounts(file, 1), /Eski Klas hesap veritabanı/);
+    assert.deepEqual(readFileSync(file), before);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the agent environment excludes OAuth and administrator settings", () => {
+  assert.deepEqual(
+    agentEnvironment({
+      PATH: "example",
+      LOCAL_BACKEND_API_KEY: "fake-local-key",
+      KLAS_GITHUB_CLIENT_SECRET_FILE: "example",
+      klas_github_client_secret: "fake",
+      KLAS_ADMIN_GITHUB_ID: "1",
+      KLAS_BOT_KEY: "fake",
+    }),
+    { PATH: "example", LOCAL_BACKEND_API_KEY: "fake-local-key" },
+  );
+});
+
+test("both GitHub OAuth requests carry a deadline that aborts the fetch", async (t) => {
+  // Shorten only the timer. Keep the real AbortSignal behavior.
+  const deadline = AbortSignal.timeout;
+  const observed = [];
+  t.mock.method(AbortSignal, "timeout", (milliseconds) => {
+    observed.push(milliseconds);
+    return deadline(5);
+  });
+  const keepAlive = setTimeout(() => {}, 500);
+  t.after(() => clearTimeout(keepAlive));
+  for (const failProfile of [false, true]) {
+    const client = github(githubEnv, async (url, { signal }) => {
+      if (failProfile && url.endsWith("/access_token"))
+        return Response.json({ access_token: "fake" });
+      await once(signal, "abort");
+      throw signal.reason;
+    });
+    await assert.rejects(
+      client.exchange(
+        "fake-code",
+        "fake-verifier",
+        "https://admin.klas.test/hesap/github/donus",
+      ),
+    );
+  }
+  assert.deepEqual(observed, [10000, 10000, 10000]);
+});
+
+test("local gateway protects the agent and keeps accounts available without it", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "klas-local-test-"));
+  const received = [];
+  const agent = createServer((req, res) => {
+    received.push(req.headers);
+    res.setHeader("Set-Cookie", "agent=private");
+    res.end("fake agent");
+  });
+  agent.listen(0, "127.0.0.1");
+  await once(agent, "listening");
+  let server;
+  t.after(async () => {
+    await server?.close();
+    await new Promise((resolve) => agent.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const target = "http://127.0.0.1:" + agent.address().port;
+  let enabled = true;
+  const options = {
+    dir,
+    target,
+    port: 0,
+    env: {},
+    agentAvailable: () => enabled,
+  };
+  server = await startLocal(options);
+  const call = (host, path, { cookie, form, origin, upgrade = false } = {}) =>
+    new Promise((resolve, reject) => {
+      const hostname = host + ".localhost:" + server.port;
+      const req = request(
+        {
+          host: "127.0.0.1",
+          port: server.port,
+          path,
+          method: form ? "POST" : "GET",
+          headers: {
+            Host: hostname,
+            Origin: origin || "http://" + hostname,
+            "Content-Type": "application/x-www-form-urlencoded",
+            ...(cookie ? { Cookie: cookie } : {}),
+            ...(upgrade ? { Connection: "Upgrade", Upgrade: "websocket" } : {}),
+          },
+        },
+        async (res) => {
+          const chunks = [];
+          for await (const chunk of res) chunks.push(chunk);
+          resolve({
+            status: res.statusCode,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString(),
+          });
+        },
+      );
+      req.on("error", reject);
+      req.end(form ? new URLSearchParams(form).toString() : undefined);
+    });
+  assert.match(
+    (await call("u1", "/hesap")).body,
+    /GitHub girişi yapılandırılmamış/,
+  );
+  const key = server.key;
+  await server.close();
+  server = await startLocal({
+    ...options,
+    env: githubEnv,
+    githubRequest: fakeGitHub,
+  });
+  assert.equal(server.key, key);
+  const invoke = (host, path, cookie, form) =>
+    call(host, path, { cookie, form });
+  const admin = sessionCookie(
+    await complete(invoke, await begin(invoke), "owner"),
+  );
+  assert.match(
+    (await call("admin", "/hesap", { cookie: admin })).body,
+    /Kendime çalışma alanı aç/,
+  );
+  assert.equal(
+    (
+      await call("admin", "/hesap/uyeler", {
+        cookie: admin,
+        form: { op: "self" },
+      })
+    ).status,
+    201,
+  );
+  assert.match(
+    (await call("admin", "/hesap", { cookie: admin })).body,
+    /Sohbetlerim/,
+  );
+  const handoff = await call("admin", "/hesap/uyeler", {
+    cookie: admin,
+    form: { op: "workspace" },
+  });
+  assert.equal((await call("u1", "/")).headers.location, "/hesap");
+  const member = await accept(invoke, handoff);
+  assert.equal(member.headers.location, "/");
+  const cookie = sessionCookie(member);
+  const proxied = await call("u1", "/", { cookie });
+  assert.equal(proxied.body, "fake agent");
+  assert.equal(proxied.headers["set-cookie"], undefined);
+  assert.equal(received[0].cookie, undefined);
+  assert.equal(received[0].host, new URL(target).host);
+  assert.equal(received[0].origin, target);
+  assert.equal((await call("other", "/")).status, 403);
+  assert.equal((await call("u1", "/ws", { upgrade: true })).status, 403);
+  assert.equal(
+    (
+      await call("u1", "/ws", {
+        upgrade: true,
+        cookie,
+        origin: "http://foreign.test",
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await call("u1", "/api", {
+        form: {},
+        cookie,
+        origin: "http://foreign.test",
+      })
+    ).status,
+    403,
+  );
+  enabled = false;
+  const offline = await call("u1", "/", { cookie });
+  assert.equal(offline.status, 503);
+  assert.match(offline.body, /Ajan çalışmıyor/);
+  assert.equal((await call("u1", "/hesap", { cookie })).status, 200);
+});
+
+test("NVIDIA profile stays offline without a mounted secret", () => {
+  const overlay = JSON.parse(
+    readFileSync(new URL("./nvidia.compose.json", import.meta.url)),
+  );
+  const { environment, secrets } = overlay.services.accounts;
+  assert.deepEqual(Object.keys(overlay.services), ["accounts"]);
+  assert.equal(environment.KLAS_BOT_PROVIDER, "nvidia");
+  assert.equal(environment.KLAS_BOT_KEY_FILE, "/run/secrets/" + secrets[0]);
+  assert.equal(
+    nvidiaEndpoint,
+    "https://integrate.api.nvidia.com/v1/chat/completions",
+  );
+  assert.equal(
+    modelClient({
+      KLAS_BOT_PROVIDER: "nvidia",
+      KLAS_BOT_URL: "http://localhost:1234",
+    }),
+    null,
+  );
+  assert.equal(
+    modelClient({ KLAS_BOT_MODEL: nvidiaModel, KLAS_BOT_URL: nvidiaEndpoint }),
+    null,
+  );
+  assert.equal(
+    modelClient({
+      KLAS_BOT_MODEL: nvidiaModel,
+      KLAS_BOT_URL: "http://integrate.api.nvidia.com/v1/chat/completions",
+    }),
+    null,
+  );
+});
+
+test("provider errors keep response details private", async () => {
+  const env = {
+    KLAS_BOT_MODEL: nvidiaModel,
+    KLAS_BOT_URL: "http://127.0.0.1/v1/chat/completions",
+  };
+  for (const [status, expected] of [
+    [401, /reddedildi/],
+    [403, /reddedildi/],
+    [404, /bulunamadı/],
+    [429, /sınırına/],
+  ]) {
+    const client = modelClient(env, async (_, opts) => {
+      assert.equal(opts.redirect, "error");
+      return new Response("sensitive", { status });
+    });
+    const message = await client([]);
+    assert.match(message, expected);
+    assert.doesNotMatch(message, /sensitive/);
+  }
+  for (const response of [
+    Response.json({ choices: [] }),
+    new Response("invalid"),
+    new Response("sensitive", { status: 500 }),
+  ]) {
+    await assert.rejects(modelClient(env, async () => response)([]));
+  }
+});
 
 test("only the edge publishes ports, each user gets a separate network, state and key", () => {
   const { compose, caddy } = deployment("klas.example.org", 2);
@@ -23,9 +355,45 @@ test("only the edge publishes ports, each user gets a separate network, state an
 
 test("owner activation, isolated sessions, read-only admin history and logout", async (t) => {
   let time = Date.now();
-  const db = accounts(":memory:", 2, () => time);
+  const received = [];
+  const provider = createServer(async (req, res) => {
+    let data = "";
+    for await (const part of req) data += part;
+    received.push({
+      path: req.url,
+      method: req.method,
+      authenticated: !!req.headers.authorization,
+      payload: JSON.parse(data),
+    });
+    res.setHeader("content-type", "application/json");
+    res.end(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              reasoning_content: "internal",
+              content: "Test yazmayı önceliklendir.",
+            },
+          },
+        ],
+      }),
+    );
+  });
+  provider.listen(0, "127.0.0.1");
+  await once(provider, "listening");
+  t.after(() => provider.close());
+  const db = accounts(":memory:", 2, () => time, {
+    KLAS_BOT_MODEL: nvidiaModel,
+    KLAS_BOT_URL:
+      "http://127.0.0.1:" +
+      provider.address().port +
+      new URL(nvidiaEndpoint).pathname,
+  });
   const calls = [];
   const service = gateway({
+    now: () => time,
+    githubEnv,
+    githubRequest: fakeGitHub,
     db,
     domain: "klas.test",
     keys: ["first", "second"],
@@ -93,37 +461,41 @@ test("owner activation, isolated sessions, read-only admin history and logout", 
       req.end(form ? new URLSearchParams(form).toString() : undefined);
     });
   }
-  const login = (host, name, code = "") =>
-    call(host, "/hesap/giris", "", {
-      name,
-      password: "sample-password-for-test",
-      code,
-      role: "admin",
-    });
-  const initial = db.bootstrap();
-  assert.equal((await login("admin", "admin", "bad")).status, 401);
-  const admin = await login("admin", "admin", initial);
+  const admin = await complete(call, await begin(call), "owner");
   assert.equal(admin.status, 303);
   assert.match(
     admin.headers["set-cookie"][0],
     /Secure; HttpOnly; SameSite=Strict/,
   );
-  assert.equal(db.bootstrap(), null);
-  assert.equal((await login("admin", "admin", initial)).status, 401);
   const invite = (name) =>
     call("admin", "/hesap/davet", admin.cookie, { name });
-  assert.equal((await invite("admin")).status, 400);
-  const issue = async (name) =>
-    (await invite(name)).body.match(/<code>([\w-]{43})<\/code>/)[1];
-  const old = await issue("ada");
-  const code = await issue("ada");
-  assert.equal((await login("u1", "ada", old)).status, 401);
-  const ada = await login("u1", "ada", code);
+  assert.equal((await invite("ada")).status, 201);
+  assert.equal((await invite("candidate")).status, 201);
+  assert.equal(
+    (
+      await call("admin", "/hesap/uyeler", admin.cookie, {
+        op: "remove",
+        slot: 2,
+      })
+    ).status,
+    303,
+  );
+  assert.equal(
+    (await complete(call, await begin(call), "candidate")).status,
+    403,
+  );
+  assert.equal((await invite("can")).status, 201);
+  const ada = await accept(
+    call,
+    await complete(call, await begin(call), "ada"),
+  );
   assert.equal(ada.status, 303);
-  assert.equal((await login("u1", "ada", code)).status, 401);
-  assert.equal((await invite("ada")).status, 400);
-  const can = await login("u2", "can", await issue("can"));
-  assert.equal((await invite("someone")).status, 400);
+  assert.equal(ada.headers.location, "/canvas/");
+  const can = await accept(
+    call,
+    await complete(call, await begin(call), "can"),
+    "u2",
+  );
   assert.equal((await call("u1", "/internal-check", ada.cookie)).status, 204);
   assert.equal((await call("u2", "/internal-check", ada.cookie)).status, 303);
   assert.equal((await call("u1", "/internal-check", can.cookie)).status, 303);
@@ -173,13 +545,55 @@ test("owner activation, isolated sessions, read-only admin history and logout", 
     303,
   );
   const change = { op: "status", project: 1, task: 1, stage: 1, version: 1 };
+  const bot = "/hesap/bot";
+  const createBot = {
+    op: "create",
+    project: 1,
+    name: "glm",
+    type: "ai",
+    prompt: "Planla",
+    time: "09:00",
+    schedule: "off",
+  };
+  assert.equal((await call("u1", bot, ada.cookie, createBot)).status, 303);
+  const ask = {
+    op: "ask",
+    name: "glm",
+    question: "İlk adım?",
+    model: "other",
+    url: "https://invalid.invalid/",
+  };
+  assert.equal((await call("u2", bot, can.cookie, ask)).status, 400);
+  assert.equal((await call("u1", bot, "", ask)).status, 401);
+  const answer = await call("u1", bot, ada.cookie, ask);
+  assert.equal(answer.status, 200);
+  assert.equal(JSON.parse(answer.body).result, "Test yazmayı önceliklendir.");
+  assert.doesNotMatch(answer.body, /internal/);
+  assert.equal(received.length, 1);
+  const [{ method, path, authenticated, payload }] = received;
+  assert.equal(method, "POST");
+  assert.equal(path, "/v1/chat/completions");
+  assert.equal(authenticated, false);
+  assert.equal(payload.model, "z-ai/glm-5.3-flash");
+  assert.equal(payload.stream, false);
+  assert.deepEqual(
+    payload.messages.map((m) => m.role),
+    ["system", "user"],
+  );
+  assert.match(
+    payload.messages[1].content,
+    /Proje verisi[\s\S]*Test yaz[\s\S]*Planla[\s\S]*İlk adım/,
+  );
   assert.equal((await call("u2", plan, can.cookie, change)).status, 400);
   assert.equal((await call("u1", plan, ada.cookie, change)).status, 303);
   const draft = await call("u1", "/hesap/taslak?proje=1&gorev=1", ada.cookie);
   assert.match(draft.body, /Proje verisi/);
   assert.match(draft.body, /Test yaz/);
   assert.match(draft.body, /oh:home-prompt-draft/);
-  const extra = await login("u1", "ada");
+  const extra = await accept(
+    call,
+    await complete(call, await begin(call), "ada"),
+  );
   const devices = await call("u1", "/hesap/cihaz", ada.cookie);
   const ref = devices.body.match(/name="ref" value="([\w-]+)"/)[1];
   assert.equal(
@@ -219,7 +633,112 @@ test("owner activation, isolated sessions, read-only admin history and logout", 
   assert.doesNotMatch(overview.body, /&lt;script&gt;message/);
   assert.equal((await call("u1", "/hesap/cikis", ada.cookie, {})).status, 303);
   assert.equal((await call("u1", "/internal-check", ada.cookie)).status, 303);
-  assert.equal((await login("u1", "ada")).status, 303);
+  assert.equal(
+    (await accept(call, await complete(call, await begin(call), "ada"))).status,
+    303,
+  );
+  assert.equal((await invite("missing")).status, 404);
+  assert.equal((await invite("bot")).status, 404);
+  assert.equal((await invite("offline")).status, 502);
+  assert.equal((await invite("a--b")).status, 400);
+  assert.match((await invite("ada")).body, /zaten ekli/);
+  assert.match((await invite("candidate")).body, /kontenjanı dolu/);
+
+  const flow = await begin(call);
+  assert.equal((await complete(call, flow, "ada", "")).status, 403);
+  assert.equal((await complete(call, flow, "ada", "wrong")).status, 403);
+  assert.equal(
+    (await complete(call, { ...flow, cookie: "" }, "ada")).status,
+    403,
+  );
+  const handoff = await complete(call, flow, "renamed");
+  assert.equal(handoff.status, 303);
+  const verifier = exchanges.at(-1).get("code_verifier");
+  assert.equal(
+    createHash("sha256").update(verifier).digest("base64url"),
+    flow.challenge,
+  );
+  assert.equal((await complete(call, flow, "renamed")).status, 403);
+  const ticketPath =
+    new URL(handoff.headers.location).pathname +
+    new URL(handoff.headers.location).search;
+  assert.equal((await call("u2", ticketPath)).status, 403);
+  const landing = await call("u1", ticketPath);
+  assert.equal(
+    (await call("u1", "/internal-check", sessionCookie(landing))).status,
+    303,
+  );
+  assert.equal(
+    (
+      await call(
+        "u1",
+        "/hesap/gecis",
+        sessionCookie(landing),
+        {},
+        "https://foreign.test",
+      )
+    ).status,
+    403,
+  );
+  const renamed = await accept(call, handoff);
+  assert.equal(renamed.status, 303);
+  assert.match((await call("u1", "/hesap", renamed.cookie)).body, /new-ada/);
+  assert.equal(
+    (await call("u1", "/hesap/gecis", renamed.ticket, {})).status,
+    403,
+  );
+  const stranger = await complete(call, await begin(call), "other");
+  assert.equal(stranger.status, 403);
+  assert.match(stranger.body, /davetli değil/);
+  assert.equal(stranger.headers["set-cookie"], undefined);
+  const staleTicket = await complete(call, await begin(call), "ada");
+  const staleState = await begin(call);
+  time += 600001;
+  assert.equal((await complete(call, staleState, "ada")).status, 403);
+  const oldTicket = new URL(staleTicket.headers.location);
+  assert.equal(
+    (await call("u1", oldTicket.pathname + oldTicket.search)).status,
+    403,
+  );
+  for (const code of ["bad", "timeout"]) {
+    const result = await complete(call, await begin(call), code);
+    assert.equal(result.status, 502);
+    assert.doesNotMatch(
+      result.body + JSON.stringify(result.headers),
+      /private-test-(secret|token)/,
+    );
+  }
+  const manage = (op, slot) =>
+    call("admin", "/hesap/uyeler", admin.cookie, { op, slot });
+  assert.equal((await manage("close", 1)).status, 303);
+  assert.equal(
+    (await call("u1", "/internal-check", renamed.cookie)).status,
+    303,
+  );
+  assert.equal((await manage("remove", 1)).status, 400);
+  assert.equal((await complete(call, await begin(call), "ada")).status, 403);
+  assert.equal((await manage("open", 1)).status, 303);
+  assert.equal(
+    (await call("u1", "/internal-check", renamed.cookie)).status,
+    303,
+  );
+
+  const emergency = (code, host = "admin") =>
+    call(host, "/hesap/acil", "", { code });
+  const replaced = db.issueEmergency();
+  const current = db.issueEmergency();
+  assert.equal((await emergency(replaced)).status, 403);
+  assert.equal((await emergency(current, "u1")).status, 403);
+  const recovered = await emergency(current);
+  assert.equal(recovered.status, 303);
+  assert.ok(!JSON.stringify(recovered).includes(current));
+  assert.equal((await emergency(current)).status, 403);
+  for (let index = 0; index < 5; index++)
+    assert.equal((await emergency("wrong")).status, 403);
+  assert.equal((await emergency("wrong")).status, 429);
+  const expired = db.issueEmergency();
+  time += 900001;
+  assert.equal((await emergency(expired)).status, 403);
   time += lifetime * 1000;
   assert.equal((await call("u2", "/internal-check", can.cookie)).status, 303);
 });

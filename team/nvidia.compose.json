@@ -1,0 +1,14 @@
+{
+  "services": {
+    "accounts": {
+      "environment": {
+        "KLAS_BOT_PROVIDER": "nvidia",
+        "KLAS_BOT_KEY": "",
+        "KLAS_BOT_KEY_FILE": "/run/secrets/klas_nvidia"
+      },
+      "volumes": ["../model.mjs:/app/model.mjs:ro"],
+      "secrets": ["klas_nvidia"]
+    }
+  },
+  "secrets": { "klas_nvidia": { "file": "/etc/klas/nvidia.key" } }
+}
