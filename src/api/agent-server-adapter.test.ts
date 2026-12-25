@@ -8,6 +8,7 @@ import {
   ACP_SERVER_TAG_KEY,
   AGENT_CANVAS_SOURCE,
   CLIENT_SOURCE_TAG_KEY,
+  buildConversationLaunchPolicies,
   buildStartConversationRequest,
   buildStartPlanningConversationRequest,
   buildStartPlanningConversationRequestWithEncryptedSettings,
@@ -49,6 +50,43 @@ function getPlannerAgentContextSkillNames(payload: {
 }
 
 describe("buildStartConversationRequest", () => {
+  it("defaults Klas team conversations to confirmation of high and unknown risks", () => {
+    if (typeof window === "undefined") vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("__KLAS_TEAM__", true);
+    try {
+      const settings = {
+        ...makeSettings({ agent_kind: "openhands" }),
+        conversation_settings: {},
+      };
+      const payload = buildStartConversationRequest({
+        settings,
+        agentProfileId: "profile-xyz",
+        agentProfileKind: "openhands",
+      });
+      expect(payload.confirmation_policy).toEqual({
+        kind: "ConfirmRisky",
+        threshold: "HIGH",
+        confirm_unknown: true,
+      });
+      expect(payload.security_analyzer).toEqual({
+        kind: "LLMSecurityAnalyzer",
+      });
+      expect(
+        buildConversationLaunchPolicies({
+          ...settings,
+          conversation_settings: {
+            confirmation_mode: false,
+            security_analyzer: "pattern",
+          },
+        }),
+      ).toMatchObject({
+        confirmation_policy: { kind: "NeverConfirm" },
+        security_analyzer: { kind: "PatternSecurityAnalyzer" },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("builds a raw planning agent request for local Planner", () => {
     const agentSettings = {
       agent_kind: "openhands",

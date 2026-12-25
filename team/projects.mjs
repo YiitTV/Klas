@@ -26,7 +26,7 @@ export function projectService({
   const running = new Map();
   const reviewing = new Set();
   let stopped = false;
-  async function work(repo, slot, op) {
+  async function work(repo, slot, op, { note = "", sha } = {}) {
     const project = repo.project_id;
     requireProject(!stopped, "Çalışma alanı servisi kapanıyor.");
     requireProject(
@@ -41,6 +41,22 @@ export function projectService({
         "Önce projeyi açın.",
       );
     db.trackWorkspace(project, slot);
+    const record = (result, kind, noteText = "") => {
+      if (result?.saved)
+        db.logProject(
+          project,
+          slot,
+          kind,
+          {
+            files: result.files,
+            count: result.count,
+            note: noteText,
+            ...(kind === "restored" ? { target: sha } : {}),
+          },
+          result.sha,
+          user.login,
+        );
+    };
     const job = (async () => {
       try {
         requireProject(
@@ -55,6 +71,8 @@ export function projectService({
           local,
           base,
           op,
+          note,
+          sha,
           time: now(),
           request,
           agentUrl: agentUrl(slot),
@@ -62,26 +80,41 @@ export function projectService({
         });
         if (db.projectRepo(project)?.repo_id !== repo.repo_id) return;
         if (op === "open") db.opened(project, slot);
-        if (op === "save")
+        if (op === "restore") {
+          record(result.checkpoint, "saved");
+          record(result, "restored");
+        }
+        if (op === "save") record(result, "saved", note);
+        if (op === "save" || op === "restore")
           db.saveResult(project, slot, {
             ok: result.saved,
             skipped: result.skipped,
           });
-        if (op === "update") db.workspaceUpdated(project, slot);
+        if (op === "update") {
+          db.workspaceUpdated(project, slot);
+          db.logProject(project, slot, "updated", {}, null, user.login);
+        }
+        return result;
       } catch (error) {
-        if (db.projectRepo(project)?.repo_id === repo.repo_id)
+        if (
+          op !== "history" &&
+          db.projectRepo(project)?.repo_id === repo.repo_id
+        ) {
+          record(error?.checkpoint, "saved");
           db.saveResult(project, slot, {
+            ok: error?.checkpoint?.saved,
             error:
               error instanceof ProjectError
                 ? error.message
                 : "Çalışma alanı işlemi tamamlanamadı.",
           });
+        }
         throw error;
       }
     })();
     running.set(slot, { project, job });
     try {
-      await job;
+      return await job;
     } finally {
       running.delete(slot);
     }
@@ -107,7 +140,7 @@ export function projectService({
     return pull;
   }
 
-  async function action(project, slot, form) {
+  async function action(project, slot, form, login) {
     requireProject(
       !stopped && db.plan().projects.some((item) => item.id === project),
       "Proje bulunamadı.",
@@ -143,6 +176,14 @@ export function projectService({
           db.connectRepo(project, verified),
           "Bu depo veya proje zaten bağlı.",
         );
+        db.logProject(
+          project,
+          slot,
+          "connected",
+          { repo: verified.full_name },
+          null,
+          login,
+        );
       } finally {
         reviewing.delete(project);
       }
@@ -156,9 +197,32 @@ export function projectService({
         "Proje işlemi sürüyor. Tamamlanmasını bekleyin.",
       );
       db.detachRepo(project);
+      db.logProject(
+        project,
+        slot,
+        "detached",
+        { repo: repo.full_name },
+        null,
+        login,
+      );
       return;
     }
-    if (["open", "save", "update"].includes(op)) return work(repo, slot, op);
+    if (op === "save") {
+      const note = form.get("note")?.trim() || "";
+      requireProject(
+        note.length <= 500 && !note.includes("\0"),
+        "Not en fazla 500 karakter olabilir.",
+      );
+      return work(repo, slot, op, { note });
+    }
+    if (op === "restore") {
+      requireProject(
+        form.get("confirm") === "1" && gitSha(form.get("sha")),
+        "Önce geri dönüşü gözden geçirin.",
+      );
+      return work(repo, slot, op, { sha: form.get("sha") });
+    }
+    if (["open", "update"].includes(op)) return work(repo, slot, op);
     if (op === "propose") {
       requireProject(!reviewing.has(project), "Bir onay işlemi zaten sürüyor.");
       reviewing.add(project);
@@ -174,6 +238,14 @@ export function projectService({
           "GitHub onay numarası okunamadı.",
         );
         db.propose(project, slot, pull.number);
+        db.logProject(
+          project,
+          slot,
+          "proposed",
+          { pull: pull.number },
+          gitSha(pull.head?.sha) ? pull.head.sha : null,
+          login,
+        );
       } finally {
         reviewing.delete(project);
       }
@@ -195,6 +267,14 @@ export function projectService({
         db.returnReview(project, member, note),
         "Onay isteği bulunamadı.",
       );
+      db.logProject(
+        project,
+        slot,
+        "returned",
+        { note, pull: db.projectWork(project, member)?.pull },
+        null,
+        login,
+      );
       return;
     }
     requireProject(
@@ -211,6 +291,14 @@ export function projectService({
       );
       await app.merge(repo, pull.number, sha);
       db.merged(project, member);
+      db.logProject(
+        project,
+        slot,
+        "accepted",
+        { pull: pull.number },
+        sha,
+        login,
+      );
     } finally {
       reviewing.delete(project);
     }
@@ -221,7 +309,12 @@ export function projectService({
   const memberField = (slot) =>
     `<input type="hidden" name="member" value="${slot}">`;
   const projectPath = (id) => "/hesap/depo?proje=" + id;
-  async function screen(project, slot, selected) {
+  async function screen(
+    project,
+    slot,
+    selected,
+    query = new URLSearchParams(),
+  ) {
     const repo = db.projectRepo(project);
     if (!repo) {
       if (slot) return "<p>Bu projeye GitHub deposu bağlı değil.</p>";
@@ -244,6 +337,35 @@ export function projectService({
       const state = db.projectWork(project, slot);
       const skipped = JSON.parse(state?.skipped || "[]");
       const stale = db.mergeTime(project) > (state?.updated_at || 0);
+      let history = "";
+      if (state?.ready && query.get("gecmis") === "1") {
+        const { history: entries } = await work(repo, slot, "history");
+        const chosen = query.get("don");
+        if (chosen) {
+          const item = entries.find((entry) => entry.sha === chosen);
+          requireProject(
+            item,
+            "Seçilen kayıt son 30 kayıt arasında bulunmuyor.",
+          );
+          history =
+            `<h2>Geri dönüşü onayla</h2><p>Dosyalar ${esc(format(item.at))} anındaki haline dönecek. Şimdiki hal geçmişte kalır.</p>` +
+            button(
+              "restore",
+              "Bu hale dön",
+              `<input type="hidden" name="confirm" value="1"><input type="hidden" name="sha" value="${item.sha}">`,
+            ) +
+            `<p><a href="${projectPath(project)}&amp;gecmis=1">Vazgeç</a></p>`;
+        } else {
+          history =
+            "<h2>Son 30 kayıt</h2>" +
+            entries
+              .map(
+                (item) =>
+                  `<div class="row"><span>${item.sha.slice(0, 12)} · ${esc(format(item.at))} · ${esc(item.author)} · ${item.count} dosya</span><a href="${projectPath(project)}&amp;gecmis=1&amp;don=${item.sha}">Bu hale dön</a></div>`,
+              )
+              .join("");
+        }
+      }
       return (
         title +
         (state?.saved_at
@@ -262,7 +384,13 @@ export function projectService({
             : "") +
         button("open", "Projeyi aç") +
         (state?.ready
-          ? button("save", "Kaydet") +
+          ? button(
+              "save",
+              "Kaydet",
+              '<label>Ne yaptın, neden? (isteğe bağlı)<textarea name="note" maxlength="500"></textarea></label>',
+            ) +
+            `<p><a href="${projectPath(project)}&amp;gecmis=1">Kayıt geçmişini göster</a></p>` +
+            history +
             button("propose", "Onaya gönder") +
             (stale
               ? "<p>Ana projede yenilik var.</p>" +

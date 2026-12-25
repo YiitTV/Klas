@@ -1,7 +1,7 @@
 import { ProjectError } from "./github-app.mjs";
 
 const program = String.raw`
-import fnmatch, hashlib, hmac, json, os, shlex, stat, subprocess, tempfile
+import fnmatch, hashlib, hmac, json, os, re, shlex, stat, subprocess, tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -51,6 +51,30 @@ def hidden(name, location):
         return False
     return stat.S_ISREG(details.st_mode) and details.st_size > 50 * 1024 * 1024
 
+def changed_files(before, after):
+    return [os.fsdecode(name) for name in git("diff", "--name-only", "--no-renames", "-z",
+            before, after, cwd=workspace).stdout.split(b"\0") if name]
+
+def commit(message):
+    git("commit", "--allow-empty", "-m", message, cwd=workspace, identity={
+        "GIT_AUTHOR_NAME": config["login"], "GIT_AUTHOR_EMAIL": config["email"],
+        "GIT_COMMITTER_NAME": config["login"], "GIT_COMMITTER_EMAIL": config["email"],
+    })
+
+def publish(skipped):
+    head = git("rev-parse", "HEAD", cwd=workspace).stdout.decode().strip()
+    saved = git("config", "--local", "--get", "klas.savedHead", cwd=workspace, check=False).stdout.decode().strip()
+    if head == saved:
+        return {"skipped":skipped, "saved":False}
+    if re.fullmatch("[a-f0-9]{40}", saved) and git("cat-file", "-e", saved+"^{commit}", cwd=workspace, check=False).returncode == 0:
+        files = changed_files(saved, head)
+    else:
+        files = [os.fsdecode(name) for name in git("diff-tree", "--root", "--first-parent",
+                 "--no-commit-id", "--name-only", "-r", "-z", head, cwd=workspace).stdout.split(b"\0") if name]
+    auth("push", config["remote"], "HEAD:refs/heads/"+branch, cwd=workspace)
+    git("config", "--local", "klas.savedHead", head, cwd=workspace)
+    return {"skipped":skipped, "saved":True, "sha":head, "files":files[:20], "count":len(files)}
+
 def save():
     skipped, allowed = [], []
     output = git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", cwd=workspace).stdout
@@ -81,17 +105,54 @@ def save():
     if changed not in (0, 1):
         raise RuntimeError("git")
     if changed:
-        git("commit", "-m", config["message"], cwd=workspace, identity={
-            "GIT_AUTHOR_NAME": config["login"], "GIT_AUTHOR_EMAIL": config["email"],
-            "GIT_COMMITTER_NAME": config["login"], "GIT_COMMITTER_EMAIL": config["email"],
-        })
-    head = git("rev-parse", "HEAD", cwd=workspace).stdout.decode().strip()
-    saved = git("config", "--local", "--get", "klas.savedHead", cwd=workspace, check=False).stdout.decode().strip()
-    if head == saved:
-        return {"skipped":skipped, "saved":False}
-    auth("push", config["remote"], "HEAD:refs/heads/"+branch, cwd=workspace)
-    git("config", "--local", "klas.savedHead", head, cwd=workspace)
-    return {"skipped":skipped, "saved":True}
+        commit(config["message"])
+    return publish(skipped)
+
+def history():
+    rows=[]
+    for sha in git("rev-list","--first-parent","--max-count=30","HEAD",cwd=workspace).stdout.decode().splitlines():
+        timestamp,author=git("show","-s","--format=%ct%x00%an",sha,cwd=workspace).stdout.decode("utf-8","replace").strip().split("\0",1)
+        parent=git("rev-parse","--verify",sha+"^",cwd=workspace,check=False)
+        if parent.returncode:
+            names=git("ls-tree","-r","--name-only","-z",sha,cwd=workspace).stdout.split(b"\0")
+            count=sum(bool(name) for name in names)
+        else:
+            count=len(changed_files(parent.stdout.decode().strip(),sha))
+        rows.append({"sha":sha,"at":int(timestamp)*1000,"author":author[:120],"count":count})
+    return {"history":rows}
+
+def restore():
+    sha=config["sha"]
+    if git("merge-base","--is-ancestor",sha,"HEAD",cwd=workspace,check=False).returncode:
+        return {"error":"ancestor"}
+    untracked=set(git("ls-files","--others","-z",cwd=workspace).stdout.split(b"\0"))
+    checkpoint=save()
+    skipped=set(checkpoint["skipped"])
+    paths=[]
+    for name in changed_files("HEAD",sha):
+        location=workspace / name
+        parents=location.relative_to(workspace).parts[:-1]
+        if any((workspace.joinpath(*parents[:n])).is_symlink() or
+               (workspace.joinpath(*parents[:n])).is_file() for n in range(1,len(parents)+1)):
+            skipped.add(name)
+            continue
+        target=git("cat-file","-s",sha+":"+name,cwd=workspace,check=False)
+        current=git("cat-file","-s","HEAD:"+name,cwd=workspace,check=False)
+        encoded=os.fsencode(name)
+        if (encoded in untracked or hidden(name,location) or location.is_dir() or
+            any(info.returncode==0 and int(info.stdout)>50*1024*1024 for info in (target,current)) or
+            (current.returncode and os.path.lexists(location))):
+            skipped.add(name)
+        else:
+            paths.append(encoded)
+    try:
+        if paths:
+            git("restore","--source="+sha,"--staged","--worktree","--pathspec-from-file=-","--pathspec-file-nul",
+                cwd=workspace,data=b"\0".join(paths)+b"\0")
+        commit("Klas: "+config["login"]+" geri dönüş ["+sha[:12]+"]")
+        return {**publish(sorted(skipped)),"checkpoint":checkpoint}
+    except RuntimeError:
+        return {"error":"restore","checkpoint":checkpoint}
 
 def run():
     global helper, workspace, branch
@@ -99,7 +160,7 @@ def run():
     root.mkdir(exist_ok=True, parents=True)
     workspace = root / ("proje-" + str(config["project"]))
     branch = "klas/u" + str(config["slot"])
-    helper = credential()
+    helper = credential() if config["op"] != "history" else None
     if not workspace.exists() and config["op"] == "open":
         with tempfile.TemporaryDirectory(prefix=".klas-clone-",dir=root) as temporary:
             clone = Path(temporary) / "workspace"
@@ -121,6 +182,8 @@ def run():
     current = git("branch","--show-current",cwd=workspace).stdout.decode().strip()
     if identity != str(config["repo"]) or current != branch:
         return {"error":"workspace"}
+    if config["op"] == "history":
+        return history()
     if config["op"] != "open" and any((workspace / ".git" / name).exists() for name in
             ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")):
         return {"error":"dirty"}
@@ -131,6 +194,8 @@ def run():
     git("config", "--local", "credential.useHttpPath", "true", cwd=workspace)
     if config["op"] == "save":
         return save()
+    if config["op"] == "restore":
+        return restore()
     if config["op"] == "update":
         if git("status","--porcelain",cwd=workspace).stdout:
             return {"error":"dirty"}
@@ -140,6 +205,9 @@ def run():
             if (workspace / ".git" / "MERGE_HEAD").exists():
                 git("merge","--abort",cwd=workspace)
             return {"error":"conflict"}
+        # Publish the merge now, so the next save does not credit teammates'
+        # files to this member in the journal.
+        return publish([])
     return {}
 
 try:
@@ -159,10 +227,14 @@ export async function workspaceCommand({
   base,
   local,
   op,
+  note = "",
+  sha,
   time,
   request = fetch,
 }) {
   const id = Number(project);
+  if (op === "restore" && !/^[a-f0-9]{40}$/.test(sha || ""))
+    throw new ProjectError("Geçerli bir kayıt kimliği seçin.");
   if (
     !Number.isSafeInteger(id) ||
     id < 1 ||
@@ -178,6 +250,7 @@ export async function workspaceCommand({
     slot,
     local,
     op,
+    sha,
     defaultBranch: repo.default_branch,
     login: user.login,
     email: user.github_id + "+" + user.login + "@users.noreply.github.com",
@@ -190,7 +263,8 @@ export async function workspaceCommand({
         timeZone: "Europe/Istanbul",
         dateStyle: "short",
         timeStyle: "medium",
-      }).format(time),
+      }).format(time) +
+      (note ? "\n\n" + note : ""),
   };
   const source =
     "import json\nconfig = json.loads(" +
@@ -227,6 +301,9 @@ export async function workspaceCommand({
     );
   }
   const errors = {
+    ancestor: "Bu kayıt üyenin dal geçmişinde bulunmuyor.",
+    restore:
+      "Geri dönüş tamamlanamadı. Önceki çalışma kayıt olarak korundu. Projeyi kontrol edin.",
     workspace:
       "Çalışma alanı farklı bir depoya veya dala ait. Mevcut klasör değiştirilmedi.",
     dirty:
@@ -235,15 +312,49 @@ export async function workspaceCommand({
       "Birleştirme çakıştı. Güncelleme iptal edildi ve çalışma alanı korundu.",
     git: "Git işlemi tamamlanamadı. Depoyu, dalı ve ajan bağlantısını kontrol edin.",
   };
-  if (!result || result.error)
-    throw new ProjectError(errors[result?.error] || errors.git);
-  return {
-    saved: result.saved === true,
-    skipped: Array.isArray(result.skipped)
-      ? result.skipped
+  const normalize = (value) => ({
+    saved: value?.saved === true && /^[a-f0-9]{40}$/.test(value.sha),
+    sha: /^[a-f0-9]{40}$/.test(value?.sha || "") ? value.sha : null,
+    files: Array.isArray(value?.files)
+      ? value.files
+          .filter((name) => typeof name === "string")
+          .slice(0, 20)
+          .map((name) => name.slice(0, 240))
+      : [],
+    count:
+      Number.isSafeInteger(value?.count) && value.count >= 0 ? value.count : 0,
+    skipped: Array.isArray(value?.skipped)
+      ? value.skipped
           .filter((name) => typeof name === "string")
           .slice(0, 200)
           .map((name) => name.slice(0, 240))
+      : [],
+  });
+  const checkpoint = normalize(result?.checkpoint);
+  if (!result || result.error) {
+    const error = new ProjectError(
+      Object.hasOwn(errors, result?.error) ? errors[result.error] : errors.git,
+    );
+    error.checkpoint = checkpoint;
+    throw error;
+  }
+  return {
+    ...normalize(result),
+    checkpoint,
+    history: Array.isArray(result.history)
+      ? result.history
+          .slice(0, 30)
+          .filter(
+            (row) =>
+              row &&
+              /^[a-f0-9]{40}$/.test(row.sha) &&
+              Number.isSafeInteger(row.at) &&
+              row.at >= 0 &&
+              row.at < 8640000000000000 &&
+              typeof row.author === "string" &&
+              Number.isSafeInteger(row.count) &&
+              row.count >= 0,
+          )
       : [],
   };
 }

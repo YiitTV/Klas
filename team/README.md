@@ -2,12 +2,16 @@
 
 ## Aşama 4 · Ortak GitHub projeleri
 
-1. GitHub’da varsayılan dalı olan gizli bir depo oluşturun. Örneğin depoyu bir README ile başlatın. Klas GitHub App’ini yalnızca o depoya kurun.
+1. GitHub’da en az bir commit içeren, varsayılan dalı olan gizli bir depo oluşturun. İlk commit için **Add a README** seçeneğini işaretleyin. Klas GitHub App’ini yalnızca o depoya kurun.
 2. App izinlerinde **Contents** ve **Pull requests** için **Read and write**, **Metadata** için **Read-only** seçin. Başka depo izni eklemeyin. Giriş için mevcut GitHub App ayarları da geçerlidir.
-3. Hesap servisinde `KLAS_GITHUB_APP_ID` ve `KLAS_GITHUB_PRIVATE_KEY_FILE` ayarlayın. Özel anahtarı depo dışında, örneğin `/etc/klas/github-app.pem` altında saklayın. Compose üreticisi dosyayı yalnızca hesap servisine `/run/secrets/klas_github_app` olarak bağlar. Mevcut Compose kurulumunda üye anahtarlarını koruyun. `github-app.mjs`, `git-gateway.mjs`, `projects.mjs` ve `workspace.mjs` dosyalarını hesap servisine salt okunur ekleyin ve anahtar için aynı secret bağını kullanın.
+3. Hesap servisinde `KLAS_GITHUB_APP_ID` ve `KLAS_GITHUB_PRIVATE_KEY_FILE` ayarlayın. Özel anahtarı depo dışında, örneğin `/etc/klas/github-app.pem` altında saklayın. Compose üreticisi dosyayı yalnızca hesap servisine `/run/secrets/klas_github_app` olarak bağlar. Mevcut Compose kurulumunda üye anahtarlarını koruyun. `github-app.mjs`, `git-gateway.mjs`, `projects.mjs`, `workspace.mjs` ve `project-log.mjs` dosyalarını hesap servisine salt okunur ekleyin ve anahtar için aynı secret bağını kullanın.
 4. Klas’ta **Projeler → GitHub deposu ve çalışma alanı** üzerinden `sahip/depo` adını ve sayısal depo kimliğini girin. Depo kimliğini depo sahibi kendi yetkili GitHub API görünümündeki `id` alanından alabilir. Klas bu değeri kurulum jetonunu baştan tek depoyla sınırlamak için kullanır. Ayırma işlemi GitHub’daki depoya ve onun dallarına dokunmaz.
 
 Üye **Projeyi aç** ile `proje-<id>` çalışma alanını hazırlar. Docker’da bu klasör `/projects`, yerelde ev dizinindeki `klas-projeler` altındadır. **Kaydet** veya iki dakikalık otomatik kayıt üyenin `klas/u<slot>` dalına gönderir. Git’in değişiklik olarak bildirdiği gizli ve 50 MB üstü dosyalar atlanır. Önceden commit edilmiş içerik için bir geçmiş taraması yapılmaz.
+
+**Kayıt geçmişini göster** üyenin dalındaki son 30 kaydı açar. **Bu hale dön** seçimi ayrı bir onay ister. Klas önce mevcut işi kaydeder ve ardından seçilen sürümü yeni bir commit olarak gönderir. Gizli ve izlenmeyen dosyalar korunur. Geri dönüşten önceki kayıt da geçmişten seçilebilir.
+
+**Proje günlüğü** kayıtları, geri dönüşleri, depo işlemlerini, onayları, güncellemeleri ve görev durumu değişikliklerini gösterir. Kayda en fazla 500 karakterlik bir gerekçe ekleyebilirsiniz. Etkin üyeler tarih ve kişi süzgeçlerini kullanabilir ve sonuçları Markdown olarak indirebilir. Depo ayrıldığında günlük saklanır.
 
 **Onaya gönder** üye dalından varsayılan dala bir PR açar. Yönetici sınırlı dosya ve satır farkını inceler. **Kabul et** yalnızca incelenen dal ucu hâlâ güncelse birleştirir. **Geri gönder** notu Klas’ta kalır. Üye **Güncellemeyi al** ile varsayılan dalı çalışma alanına birleştirir. Önce çalışma alanını kaydetmek gerekir.
 

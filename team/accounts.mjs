@@ -54,6 +54,11 @@ export function accounts(
       project_id INTEGER PRIMARY KEY REFERENCES project_repos(project_id) ON DELETE CASCADE,
       merged_at INTEGER NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS project_log (
+      id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, at INTEGER NOT NULL,
+      slot INTEGER NOT NULL, login TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, sha TEXT
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS project_log_lookup ON project_log(project_id,at,id);
     CREATE TABLE IF NOT EXISTS model_usage (
       slot INTEGER NOT NULL, day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0,
       prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0,
@@ -68,11 +73,59 @@ export function accounts(
       db.prepare("SELECT data FROM team_plan WHERE id=1").get()?.data ?? "null",
     ) ?? emptyPlan();
   const bySlot = db.prepare("SELECT * FROM users WHERE slot=?");
+  const log = (project, slot, kind, detail = {}, sha = null, login) => {
+    db.prepare(
+      "INSERT INTO project_log(project_id,at,slot,login,kind,detail,sha) VALUES(?,?,?,?,?,?,?)",
+    ).run(
+      project,
+      now(),
+      slot,
+      login ||
+        bySlot.get(slot)?.login ||
+        (slot === 0 ? "Yönetici" : "Üye " + slot),
+      kind,
+      JSON.stringify(detail),
+      sha,
+    );
+  };
   const list = db.prepare(
     "SELECT slot,github_id,login AS name,active=1 AS active,active AS status FROM users WHERE slot>0 ORDER BY slot",
   );
   return {
     bots: botStore(db, plan, now, modelEnv),
+    logProject: log,
+    projectLog(
+      project,
+      { from, to, slot = null },
+      pageIndex = 0,
+      ascending = false,
+    ) {
+      const order = ascending ? "ASC" : "DESC";
+      return db
+        .prepare(
+          `SELECT id,at,slot,login,kind,detail,sha FROM project_log
+        WHERE project_id=? AND at>=? AND at<? AND (? IS NULL OR slot=?)
+        ORDER BY at ${order},id ${order} LIMIT 50 OFFSET ?`,
+        )
+        .all(project, from, to, slot, slot, 50 * pageIndex)
+        .map((row) => ({ ...row, detail: JSON.parse(row.detail) }));
+    },
+    projectLogPeople(project) {
+      return db
+        .prepare(
+          `SELECT slot,login FROM project_log WHERE project_id=?
+        AND id IN (SELECT max(id) FROM project_log WHERE project_id=? GROUP BY slot)
+        ORDER BY slot`,
+        )
+        .all(project, project);
+    },
+    projectLogCount(project, { from, to, slot = null }) {
+      return db
+        .prepare(
+          "SELECT count(*) AS total FROM project_log WHERE project_id=? AND at>=? AND at<? AND (? IS NULL OR slot=?)",
+        )
+        .get(project, from, to, slot, slot).total;
+    },
     projectRepo(project) {
       return db
         .prepare("SELECT * FROM project_repos WHERE project_id=?")
@@ -219,14 +272,32 @@ export function accounts(
         .get(slot, from, to);
     },
     plan,
-    update(slot, form) {
+    update(slot, form, login) {
       db.exec("BEGIN IMMEDIATE");
       try {
         const data = plan();
+        const task =
+          form.op === "status"
+            ? data.tasks.find(
+                (item) =>
+                  item.id === Number(form.task) &&
+                  item.project === Number(form.project),
+              )
+            : null;
+        const previous = task?.stage;
         const project = change(data, slot, list.all(), form, now());
         db.prepare("INSERT OR REPLACE INTO team_plan VALUES(1,?)").run(
           JSON.stringify(data),
         );
+        if (task && task.stage !== previous)
+          log(
+            project,
+            slot,
+            "task",
+            { title: task.title, from: previous, to: task.stage },
+            null,
+            login,
+          );
         db.exec("COMMIT");
         return project;
       } catch (error) {

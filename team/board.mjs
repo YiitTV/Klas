@@ -97,6 +97,7 @@ export function board(data, slot, members, query, repos = false) {
     section +
     `<h2>${esc(p.name)}</h2><p>${esc(p.goal)}</p>
  ${repos ? `<p><a href="/hesap/depo?proje=${p.id}">GitHub deposu ve çalışma alanı</a></p>` : ""}
+ <p><a href="/hesap/gunluk?proje=${p.id}">Proje günlüğü</a></p>
  <small>Proje bilgisi · Sürüm ${p.version} · ${date(p.updated)}</small>
  ${!slot ? `<details><summary>Proje bilgilerini düzenle</summary>${projectForm(p)}</details>` : ""}
  ${draft()}

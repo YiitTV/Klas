@@ -2,7 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import { modelClient, nvidiaEndpoint, nvidiaModel } from "./model.mjs";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  readFileSync,
+  mkdtempSync,
+  rmSync,
+  mkdirSync,
+  writeFileSync,
+} from "node:fs";
+import { pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, generateKeyPairSync, verify } from "node:crypto";
@@ -18,6 +26,7 @@ import { appJwt, githubApp } from "./github-app.mjs";
 import { gitGateway, gitPassword, inspectPush } from "./git-gateway.mjs";
 import { projectService } from "./projects.mjs";
 import { workspaceCommand } from "./workspace.mjs";
+import { projectJournal } from "./project-log.mjs";
 
 test("GitHub App signs bounded grants, renews repo-scoped tokens and rejects public repos", async () => {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", {
@@ -122,7 +131,7 @@ test("Git receive-pack validates split pkt-lines without changing bytes", async 
     await assert.rejects(inspectPush(bytes(invalid), 1));
 });
 
-test("internal Git gateway checks member and project, rejects gzip, and keeps the installation token upstream", async (t) => {
+test("Git gateway checks credentials before probing and compresses only fetch negotiation", async (t) => {
   let enabled = true;
   const repo = {
     project_id: 1,
@@ -155,6 +164,7 @@ test("internal Git gateway checks member and project, rejects gzip, and keeps th
           url,
           body: Buffer.concat(chunks),
           auth: options.headers.Authorization,
+          encoding: options.headers["Content-Encoding"],
         });
         return new Response("0000", { headers: { "X-Leak": secret } });
       },
@@ -167,20 +177,26 @@ test("internal Git gateway checks member and project, rejects gzip, and keeps th
     "Basic " + Buffer.from("klas:" + password).toString("base64");
   const call = (
     id = 1,
-    { auth = basic(gitPassword("agent-key")), encoding } = {},
+    {
+      auth = basic(gitPassword("agent-key")),
+      encoding,
+      service = "git-receive-pack",
+      body = pushPacket(),
+    } = {},
   ) =>
     fetch(
       "http://127.0.0.1:" +
         server.address().port +
         "/git/" +
         id +
-        ".git/git-receive-pack",
+        ".git/" +
+        service,
       {
         method: "POST",
-        body: pushPacket(),
+        body,
         headers: {
           Authorization: auth,
-          "Content-Type": "application/x-git-receive-pack-request",
+          "Content-Type": "application/x-" + service + "-request",
           ...(encoding ? { "Content-Encoding": encoding } : {}),
         },
       },
@@ -191,6 +207,14 @@ test("internal Git gateway checks member and project, rejects gzip, and keeps th
   enabled = true;
   assert.equal((await call(2)).status, 404);
   assert.equal((await call(1, { encoding: "gzip" })).status, 415);
+  assert.equal(
+    (await call(1, { body: "0000", auth: basic("0".repeat(64)) })).status,
+    401,
+  );
+  const probe = await call(1, { body: "0000" });
+  assert.equal(probe.status, 200);
+  assert.equal(await probe.text(), "");
+  assert.equal(received.length, 0);
   const accepted = await call();
   assert.equal(accepted.status, 200);
   assert.equal(accepted.headers.get("X-Leak"), null);
@@ -206,6 +230,16 @@ test("internal Git gateway checks member and project, rejects gzip, and keeps th
       .endsWith(secret),
   );
   assert.deepEqual(received[0].body, pushPacket());
+  const compressed = gzipSync("0000");
+  const upload = await call(1, {
+    service: "git-upload-pack",
+    encoding: "gzip",
+    body: compressed,
+  });
+  assert.equal(upload.status, 200);
+  await upload.text();
+  assert.equal(received[1].encoding, "gzip");
+  assert.deepEqual(received[1].body, compressed);
 });
 
 test("workspace commands exclude credential literals and skip secret or oversized files", async (t) => {
@@ -258,6 +292,183 @@ with tempfile.TemporaryDirectory() as directory:
   execFileSync(python, ["-c", probe]);
 });
 
+test("real Git restores a previous tree and can restore the saved checkpoint without a network", async (t) => {
+  const python = process.platform === "win32" ? "python" : "python3";
+  try {
+    execFileSync(python, ["--version"]);
+  } catch {
+    t.skip("Python is required for the workspace integration test");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "klas-restore-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const workspace = join(dir, "klas-projeler", "proje-1");
+  const remote = join(dir, "git", "1.git");
+  mkdirSync(workspace, { recursive: true });
+  mkdirSync(join(dir, "git"));
+  const offlineEnv = {
+    ...process.env,
+    GIT_ALLOW_PROTOCOL: "file",
+    GIT_CONFIG_GLOBAL: join(dir, "no-global-config"),
+    GIT_CONFIG_SYSTEM: join(dir, "no-system-config"),
+    GIT_CONFIG_COUNT: "0",
+  };
+  const git = (...args) =>
+    execFileSync("git", args, {
+      cwd: workspace,
+      encoding: "utf8",
+      env: offlineEnv,
+    }).trim();
+  git("init", "-b", "klas/u1");
+  git("init", "--bare", remote);
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.invalid");
+  git("config", "klas.repoId", "99");
+  const write = (file, text) => writeFileSync(join(workspace, file), text);
+  write("story.txt", "before");
+  write(".env", "fixture old");
+  git("add", ".");
+  git("commit", "-m", "before");
+  const target = git("rev-parse", "HEAD");
+  const foreign = git(
+    "commit-tree",
+    git("rev-parse", "HEAD^{tree}"),
+    "-m",
+    "unrelated",
+  );
+  write(".env", "fixture newer tracked");
+  git("add", ".env");
+  git("commit", "-m", "update fixture secret");
+  git("push", remote, "HEAD:refs/heads/klas/u1");
+  git("config", "klas.savedHead", git("rev-parse", "HEAD"));
+  write("story.txt", "uncommitted");
+  write("new.txt", "also uncommitted");
+  write(".env", "fixture must stay");
+  write("credentials-private.json", "fixture never tracked");
+  const run = (op, sha) =>
+    workspaceCommand({
+      agentUrl: "http://agent1:8000",
+      key: "agent-key",
+      project: 1,
+      slot: 1,
+      local: true,
+      repo: { repo_id: 99, default_branch: "main" },
+      user: { github_id: 42, login: "ada" },
+      base: pathToFileURL(dir).href,
+      op,
+      sha,
+      note: "Gerekçe $(false)",
+      time: Date.now(),
+      request: async (_url, options) => {
+        const { command } = JSON.parse(options.body);
+        const source = command
+          .split("\n")
+          .slice(1, -1)
+          .join("\n")
+          .replaceAll("Path.home()", "Path(" + JSON.stringify(dir) + ")");
+        const stdout = execFileSync(python, ["-c", source], {
+          encoding: "utf8",
+          env: { ...offlineEnv, OH_SESSION_API_KEYS_0: "agent-key" },
+        });
+        return Response.json({ exit_code: 0, stdout });
+      },
+    });
+  await assert.rejects(run("restore", foreign), /dal geçmişinde/);
+  const result = await run("restore", target);
+  assert.equal(result.saved, true);
+  assert.equal(result.checkpoint.saved, true);
+  assert.equal(git("rev-parse", "HEAD^"), result.checkpoint.sha);
+  assert.match(
+    git("show", "-s", "--format=%B", result.checkpoint.sha),
+    /Gerekçe \$\(false\)/,
+  );
+  assert.equal(git("show", "HEAD:story.txt"), "before");
+  assert.equal(
+    readFileSync(join(workspace, "new.txt"), "utf8"),
+    "also uncommitted",
+  );
+  assert.equal(
+    readFileSync(join(workspace, ".env"), "utf8"),
+    "fixture must stay",
+  );
+  assert.equal(git("show", "HEAD:.env"), "fixture newer tracked");
+  assert.equal(
+    readFileSync(join(workspace, "credentials-private.json"), "utf8"),
+    "fixture never tracked",
+  );
+  const undo = await run("restore", result.checkpoint.sha);
+  assert.equal(undo.saved, true);
+  assert.equal(git("show", "HEAD:story.txt"), "uncommitted");
+  const history = (await run("history")).history;
+  assert.equal(history[0].sha, undo.sha);
+  assert.equal(history[0].author, "ada");
+});
+
+test("project journal survives detach and restart and safely paginates and exports real events", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "klas-journal-test-"));
+  let db;
+  t.after(() => {
+    db?.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const filename = join(dir, "journal.sqlite");
+  let now = Date.UTC(2026, 11, 25, 9);
+  db = accounts(filename, 1, () => now, {});
+  const id = db.update(0, { op: "new", name: "<Proje>", goal: "Günlük" });
+  db.connectRepo(id, {
+    repo_id: 99,
+    full_name: "org/private",
+    default_branch: "main",
+  });
+  for (let index = 0; index < 51; index++) {
+    db.logProject(
+      id,
+      index % 2,
+      "saved",
+      {
+        note:
+          index === 0
+            ? "[evil](javascript:alert(1))\n<img src=x>"
+            : "Kayıt " + index,
+        files: ["<script>.txt"],
+        count: 1,
+      },
+      nextGit,
+      "<Üye>",
+    );
+    now += 1000;
+  }
+  db.detachRepo(id);
+  db.close();
+  db = accounts(filename, 1, () => now, {});
+  const project = db.plan().projects[0];
+  assert.equal(db.projectRepo(id), undefined);
+  const first = projectJournal(db, project, new URLSearchParams());
+  assert.equal((first.match(/<article>/g) || []).length, 50);
+  assert.match(first, /sayfa=1/);
+  assert.ok(!first.includes("<script>"));
+  const second = projectJournal(
+    db,
+    project,
+    new URLSearchParams({
+      sayfa: "1",
+      basla: "2026-12-25",
+      bitis: "2026-12-25",
+    }),
+  );
+  assert.equal((second.match(/<article>/g) || []).length, 1);
+  assert.match(second, /&lt;img src=x&gt;/);
+  const report = projectJournal(
+    db,
+    project,
+    new URLSearchParams({ uye: "0" }),
+    true,
+  );
+  assert.equal((report.match(/^- /gm) || []).length, 26);
+  assert.ok(!report.includes("<img") && !report.includes("[evil]("));
+  assert.ok(report.indexOf("evil") < report.indexOf("Kayıt 2"));
+});
+
 test("only a manager can merge, and the reviewed SHA must still be current", async () => {
   const db = accounts(":memory:", 1, Date.now, {});
   try {
@@ -280,6 +491,9 @@ test("only a manager can merge, and the reviewed SHA must still be current", asy
     const merges = [];
     const app = {
       configured: true,
+      tip: async () => null,
+      propose: async () =>
+        assert.fail("A branch without commits cannot open a PR"),
       pull: async () => ({
         number: 11,
         state: "open",
@@ -289,7 +503,19 @@ test("only a manager can merge, and the reviewed SHA must still be current", asy
       files: async () => [{ filename: "<x>", patch: "<script>" }],
       merge: async (_repo, number, sha) => merges.push([number, sha]),
     };
-    const service = projectService({ db, app, keys: [] });
+    const service = projectService({
+      db,
+      app,
+      keys: ["agent-key"],
+      agentUrl: () => "http://agent1:8000",
+      base: "http://accounts:8090",
+      request: async () =>
+        Response.json({ exit_code: 0, stdout: '{"saved":false}' }),
+    });
+    await assert.rejects(
+      service.action(project, 1, new URLSearchParams({ op: "propose" })),
+      /Onaya gönderilecek bir değişiklik yok/,
+    );
     const rendered = await service.screen(project, 0, 1);
     assert.match(rendered, /&lt;script&gt;/);
     const approve = new URLSearchParams({
@@ -1113,6 +1339,19 @@ test("owner activation, isolated sessions, read-only admin history and logout", 
   assert.equal((await call("u2", plan, can.cookie, change)).status, 400);
   assert.equal((await call("u1", plan, ada.cookie, change)).status, 303);
   const draft = await call("u1", "/hesap/taslak?proje=1&gorev=1", ada.cookie);
+  const journal = "/hesap/gunluk?proje=1";
+  assert.equal((await call("u1", journal)).status, 401);
+  assert.equal((await call("u2", journal, ada.cookie)).status, 401);
+  assert.match(
+    (await call("u2", journal, can.cookie)).body,
+    /Görev durumu değişti/,
+  );
+  const exportResult = await call("u1", journal + "&indir=1", ada.cookie);
+  assert.equal(
+    exportResult.headers["content-disposition"],
+    'attachment; filename="proje-1-gunluk.md"',
+  );
+  assert.match(exportResult.body, /Görev durumu değişti/);
   assert.match(draft.body, /Proje verisi/);
   assert.match(draft.body, /Test yaz/);
   assert.match(draft.body, /oh:home-prompt-draft/);

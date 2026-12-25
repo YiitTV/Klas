@@ -1,5 +1,13 @@
 import { Settings } from "#/types/settings";
 
+export function isKlasTeamMode(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    "__KLAS_TEAM__" in window &&
+    window.__KLAS_TEAM__ === true
+  );
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   llm_model: "openai/gpt-5.6-sol",
   llm_base_url: "",
@@ -8,7 +16,7 @@ export const DEFAULT_SETTINGS: Settings = {
   llm_api_key: null,
   llm_api_key_set: false,
   search_api_key_set: false,
-  confirmation_mode: false,
+  confirmation_mode: isKlasTeamMode(),
   security_analyzer: "llm",
   max_iterations: null,
   remote_runtime_resource_factor: 1,
@@ -51,7 +59,7 @@ export const DEFAULT_SETTINGS: Settings = {
   conversation_settings_schema: null,
   conversation_settings: {
     schema_version: 1,
-    confirmation_mode: false,
+    confirmation_mode: isKlasTeamMode(),
     security_analyzer: "llm",
   },
 };

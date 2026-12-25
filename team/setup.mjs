@@ -56,6 +56,7 @@ export function deployment(domain, count, env = process.env) {
           "git-gateway",
           "projects",
           "workspace",
+          "project-log",
         ].map((name) => `../${name}.mjs:/app/${name}.mjs:ro`),
       ],
     },

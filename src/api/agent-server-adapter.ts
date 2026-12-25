@@ -14,7 +14,7 @@ import type {
 } from "@openhands/typescript-client";
 import { ServerClient } from "@openhands/typescript-client/clients";
 import { SKILLS_CATALOG } from "@openhands/extensions/skills";
-import { DEFAULT_SETTINGS } from "#/services/settings";
+import { DEFAULT_SETTINGS, isKlasTeamMode } from "#/services/settings";
 import { ExecutionStatus } from "#/types/agent-server/core";
 import {
   AgentKind,
@@ -914,6 +914,19 @@ function getConversationConfirmationPolicy(
   return { kind: "AlwaysConfirm" };
 }
 
+function getLaunchConversationSettings(settings: Settings): SettingsRecord {
+  const configured = toRecord(settings.conversation_settings);
+  if (!isKlasTeamMode()) return configured;
+  return {
+    ...configured,
+    confirmation_mode: configured.confirmation_mode ?? true,
+    security_analyzer:
+      configured.security_analyzer === undefined
+        ? "llm"
+        : configured.security_analyzer,
+  };
+}
+
 function getConversationSecurityAnalyzer(conversationSettings: SettingsRecord) {
   switch (conversationSettings.security_analyzer) {
     case "llm":
@@ -934,7 +947,7 @@ function getConversationSecurityAnalyzer(conversationSettings: SettingsRecord) {
  * inherit them from the coordinator.
  */
 export function buildConversationLaunchPolicies(settings: Settings) {
-  const conversationSettings = toRecord(settings.conversation_settings);
+  const conversationSettings = getLaunchConversationSettings(settings);
   const securityAnalyzer =
     getConversationSecurityAnalyzer(conversationSettings);
   return {
@@ -1121,7 +1134,7 @@ function buildConfiguredConversationSettings(options: {
       }),
     );
   }
-  const conversationSettings = toRecord(settings.conversation_settings);
+  const conversationSettings = getLaunchConversationSettings(settings);
   const initialMessage = buildInitialMessage(query, conversationInstructions);
 
   CONVERSATION_SETTINGS_METADATA_KEYS.forEach(

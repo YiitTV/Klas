@@ -31,8 +31,11 @@ export function ConversationConfirmationButtons() {
     .slice()
     .reverse()
     .find((ev) => {
-      if (ev.source !== "agent") return false;
-      return curAgentState === AgentState.AWAITING_USER_CONFIRMATION;
+      return (
+        ev.source === "agent" &&
+        isActionEvent(ev) &&
+        curAgentState === AgentState.AWAITING_USER_CONFIRMATION
+      );
     });
 
   const hasSubmitted =
@@ -115,6 +118,13 @@ export function ConversationConfirmationButtons() {
     : SecurityRisk.UNKNOWN;
 
   const isHighRisk = risk === SecurityRisk.HIGH;
+  const action = isActionEvent(awaitingAction) ? awaitingAction : null;
+  const command =
+    action &&
+    "command" in action.action &&
+    typeof action.action.command === "string"
+      ? action.action.command
+      : action?.tool_name;
 
   return (
     <div className="flex flex-col gap-2 pt-4">
@@ -131,6 +141,14 @@ export function ConversationConfirmationButtons() {
           severity="high"
           title={t(I18nKey.COMMON$HIGH_RISK)}
         />
+      )}
+      {risk === SecurityRisk.UNKNOWN && (
+        <p className="text-sm text-contrast">
+          {t(I18nKey.SECURITY$UNKNOWN_RISK)}
+        </p>
+      )}
+      {command && (
+        <pre className="whitespace-pre-wrap break-words text-sm">{command}</pre>
       )}
       <div className="flex justify-between items-center gap-3">
         <p className="min-w-0 text-sm font-normal text-contrast">

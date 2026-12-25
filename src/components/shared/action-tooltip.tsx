@@ -28,9 +28,6 @@ export function ActionTooltip({ type, onClick }: ActionTooltipProps) {
 
   const shortcutHint = SHORTCUT_HINTS[isApplePlatform() ? "apple" : "other"];
 
-  const buttonLabel = isConfirm
-    ? t(I18nKey.CHAT_INTERFACE$INPUT_CONTINUE_MESSAGE)
-    : t(I18nKey.BUTTON$CANCEL);
   const buttonShortcut = isConfirm ? shortcutHint.confirm : shortcutHint.reject;
 
   return (
@@ -47,7 +44,7 @@ export function ActionTooltip({ type, onClick }: ActionTooltipProps) {
         )}
         onClick={onClick}
       >
-        <span>{buttonLabel}</span>
+        <span>{ariaLabel}</span>
         {/* Phones have no hardware keyboard and too little width for the hint. */}
         <span className="hidden sm:inline">{buttonShortcut}</span>
       </button>

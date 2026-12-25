@@ -16,6 +16,7 @@ import { resolveModelConfig } from "./model.mjs";
 import { githubApp, ProjectError } from "./github-app.mjs";
 import { gitGateway } from "./git-gateway.mjs";
 import { projectService } from "./projects.mjs";
+import { projectJournal } from "./project-log.mjs";
 
 const cookie = "__Host-klas";
 // Lax, not Strict: the browser withholds Strict cookies on the redirect that
@@ -278,6 +279,29 @@ export function gateway({
           self,
         );
       const members = db.list().filter((m) => m.active);
+      if (path === "/hesap/gunluk" && !post) {
+        const project = db
+          .plan()
+          .projects.find((item) => item.id === Number(query.get("proje")));
+        if (!project) return send(404);
+        try {
+          if (query.get("indir") === "1")
+            return send(200, projectJournal(db, project, query, true), {
+              "Content-Type": "text/markdown; charset=utf-8",
+              "Content-Disposition": `attachment; filename="proje-${project.id}-gunluk.md"`,
+            });
+          return send(
+            200,
+            view(nav(slot, "plan") + projectJournal(db, project, query)),
+          );
+        } catch (error) {
+          if (!(error instanceof ProjectError)) throw error;
+          return send(
+            400,
+            view(nav(slot, "plan") + "<p>" + esc(error.message) + "</p>"),
+          );
+        }
+      }
       if (path === "/hesap/depo" && projects) {
         const project = db
           .plan()
@@ -294,7 +318,7 @@ export function gateway({
               ["connect", "detach", "accept", "return"].includes(form.get("op"))
             )
               return send(403);
-            await projects.action(project.id, slot, form);
+            await projects.action(project.id, slot, form, user.name);
             return redirect("/hesap/depo?proje=" + project.id);
           }
           return send(
@@ -305,6 +329,7 @@ export function gateway({
                   project.id,
                   slot,
                   Number(query.get("uye")),
+                  query,
                 )) +
                 "</section>",
             ),
@@ -347,7 +372,7 @@ export function gateway({
         const form = Object.fromEntries(await body());
         if (!admin && form.op !== "status") return send(403);
         try {
-          const project = db.update(slot, form);
+          const project = db.update(slot, form, user.name);
           return redirect("/hesap/plan?proje=" + project);
         } catch (error) {
           const detail = error.code ? "İşlem tamamlanamadı." : error.message;
