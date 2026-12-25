@@ -134,7 +134,7 @@ export function report(slot, range, rows, plan, previous) {
            t.finished >= range.from &&
            t.finished < range.to,
        ).length;
-       return `<article><h2>${esc(r.name)}</h2>${r.missing ? "<p>Kullanım verisine ulaşılamadı.</p>" : ""}<div class="metrics">${r.missing ? "" : metric("Mesaj", r.messages) + metric("Ajan yanıtı", r.replies) + metric("Aktif sohbet", r.chats) + metric("Aktif gün", r.days)}${metric("Biten görev", done)}</div></article>`;
+       return `<article><h2>${esc(r.name)}</h2>${r.missing ? "<p>Kullanım verisine ulaşılamadı.</p>" : ""}<div class="metrics">${r.missing ? "" : metric("Mesaj", r.messages) + metric("Ajan yanıtı", r.replies) + metric("Aktif sohbet", r.chats) + metric("Aktif gün", r.days)}${r.model ? metric("Model isteği", r.model.requests) + metric("Girdi tokenı", r.model.prompt) + metric("Çıktı tokenı", r.model.completion) : ""}${metric("Biten görev", done)}</div></article>`;
      })
      .join("") || "<p>Henüz etkin üye yok.</p>"
  }

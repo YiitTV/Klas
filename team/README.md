@@ -2,9 +2,16 @@
 
 ## NVIDIA Build ile GLM-5.3 Flash
 
-Bu bağlantı ekip sohbetinde `@glm` ile çağrılan veya zamanlanmış özel yapay zekâ botlarına aittir. Ana kodlama ajanının model ayarını değiştirmez. Sites demosuna anahtar girmeyin. Klas, bot talimatını, proje notlarını, ilgili görevleri ve soruyu sağlayıcıya gönderir. Yönetici botunda proje genelindeki görevler yer alır. Son yanıt SQLite veritabanında saklanır.
+Bu sağlayıcı ayarı ana sohbetin **Klas** model profili ve özel yapay zekâ botları için kullanılır. Özel botlar proje notlarını ve görevleri sağlayıcıya gönderir. Özel botun son yanıtı SQLite veritabanında saklanır.
 
-Profil `z-ai/glm-5.3-flash` modelini ve `https://integrate.api.nvidia.com/v1/chat/completions` adresini sabitler. Sunucu yanıtı tek seferde alır. API anahtarını yalnızca sunucu Authorization başlığına ekler. Yönlendirmeler izlenmez.
+Profil `z-ai/glm-5.3-flash` modelini ve `https://integrate.api.nvidia.com/v1/chat/completions` adresini sabitler. Hesap servisi sağlayıcı anahtarını yalnızca üst sağlayıcıya giden Authorization başlığına ekler.
+
+### Aşama 3 · Ana sohbet
+
+- NVIDIA için aşağıdaki Compose ek dosyasını kullanın. OpenAI uyumlu başka bir sağlayıcı için hesap servisine `KLAS_BOT_URL` (tam chat completions adresi), `KLAS_BOT_MODEL` ve gerekiyorsa `KLAS_BOT_KEY_FILE` verin. Anahtar dosyasını yalnızca hesap kapsayıcısına bağlayın.
+- Yeni kurulumda güncel `team/setup.mjs` dosyası iç geçidi hazırlar. Mevcut kurulumda `KLAS_KEYS` değerlerini koruyun. Hesap servisine `../llm.mjs:/app/llm.mjs:ro` ve `../agent-model.mjs:/app/agent-model.mjs:ro` bağlarını ekleyip servisi yenileyin. 8090 portunu yayımlamayın. Ajanlar bu porta `http://accounts:8090/v1` üzerinden erişir.
+- Etkin üyeler için **Klas** profili otomatik eklenir. Başka bir profil etkinse **Klas** profilini sohbetin model seçicisinden seçin. Hesap sayfası yapılandırma durumunu ve günlük kullanımı gösterir. Haftalık özette sağlayıcının bildirdiği token toplamları yer alır. Günlük istek sınırını `KLAS_MODEL_DAILY_REQUESTS` ile değiştirebilirsiniz. Varsayılan sınır üye başına 300 istektir.
+- Yerel model geçidi `127.0.0.1:8090` üzerinde çalışır. Anahtarsız bir yerel sağlayıcıyla sohbet denenebilir. Hesap servisi ile ajan aynı işletim sistemi hesabını paylaştığı için sağlayıcı anahtarı ayarlandığında yerel başlatıcı ajansız açılır. Anahtarlı sohbet için ayrı kapsayıcılı kurulumu kullanın.
 
 ### Anahtarsız doğrulama
 

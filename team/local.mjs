@@ -14,6 +14,8 @@ import {
 } from "../scripts/dev-process-utils.mjs";
 import { accounts } from "./accounts.mjs";
 import { gateway, scheduleBots, sessionId } from "./server.mjs";
+import { agentModelSetup } from "./agent-model.mjs";
+import { modelGateway } from "./llm.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const agentTarget = "http://127.0.0.1:8000";
@@ -29,6 +31,11 @@ KLAS_BOT_PROVIDER=
 KLAS_BOT_KEY=
 # İsteğe bağlı olarak anahtarı ayrı bir dosyadan okuyun.
 KLAS_BOT_KEY_FILE=
+# Anahtarsız yerel OpenAI uyumlu sağlayıcı için tam chat/completions adresi.
+KLAS_BOT_URL=
+KLAS_BOT_MODEL=
+# Üye başına günlük ana sohbet isteği sınırı (varsayılan 300).
+KLAS_MODEL_DAILY_REQUESTS=
 `;
 
 function createFile(path, contents) {
@@ -42,6 +49,7 @@ function createFile(path, contents) {
 export async function startLocal({
   dir = join(homedir(), ".klas-yerel"),
   port = 8080,
+  modelPort = 8090,
   target = agentTarget,
   agentAvailable = () => true,
   env = process.env,
@@ -70,6 +78,31 @@ export async function startLocal({
   createFile(keyFile, randomBytes(32).toString("hex"));
   const key = readFileSync(keyFile, "utf8").trim();
   const db = accounts(join(dir, "klas.sqlite"), 1, Date.now, config);
+  // A same-user agent can read local secret files even with a filtered environment.
+  const providerSecretPresent = Boolean(
+    config.KLAS_BOT_KEY || config.KLAS_BOT_KEY_FILE,
+  );
+  const models = modelGateway({ db, keys: [key], env: config });
+  const modelSockets = new Set();
+  models.on("connection", (socket) => {
+    modelSockets.add(socket);
+    socket.once("close", () => modelSockets.delete(socket));
+  });
+  const closeModels = () => {
+    const drained = models.abortRequests();
+    const closed = new Promise((resolve) => models.close(resolve));
+    for (const socket of modelSockets) socket.destroy();
+    return Promise.all([closed, drained]);
+  };
+  models.listen(modelPort, "127.0.0.1");
+  try {
+    await once(models, "listening");
+  } catch (error) {
+    db.close();
+    if (error.code === "EADDRINUSE")
+      throw Error("İç model geçidi portu dolu: " + modelPort);
+    throw error;
+  }
   const upstream = new URL(target);
   const proxy = createProxyServer({ ws: true, upgradeTimeout: 10000 });
   const stripCookies = (response) => delete response.headers["set-cookie"];
@@ -157,22 +190,38 @@ export async function startLocal({
   try {
     await once(server, "listening");
   } catch (error) {
+    await closeModels();
     db.close();
     throw error;
   }
   const domain = "localhost:" + server.address().port;
   admin = "admin." + domain;
   member = "u1." + domain;
+  const profiles = agentModelSetup({
+    db,
+    keys: [key],
+    env: config,
+    agentUrl: () => target,
+    baseUrl: "http://127.0.0.1:" + models.address().port + "/v1",
+    canConfigure: () => !providerSecretPresent && agentAvailable(),
+  });
+  if (!providerSecretPresent && db.modelAllowed(1)) profiles.start(1);
   route = gateway({
     db,
     domain,
     keys: [key],
     githubEnv: config,
+    modelEnv: config,
     githubRequest,
     scheme: "http",
     home: "/",
     agentUrl: () => target,
+    onMemberEnabled(slot) {
+      if (!providerSecretPresent) profiles.start(slot);
+    },
     onMemberClosed() {
+      profiles.stop(1);
+      models.abortRequests(1);
       for (const socket of upgrades) socket.destroy();
     },
   }).listeners("request")[0];
@@ -180,12 +229,15 @@ export async function startLocal({
   let stopping;
   return {
     key,
+    providerSecretPresent,
     port: server.address().port,
     close() {
       stopping ??= (async () => {
         const closed = new Promise((resolve) => server.close(resolve));
         for (const socket of sockets) socket.destroy();
         await closed;
+        await profiles.close();
+        await closeModels();
         await stopBots();
         db.close();
       })();
@@ -252,6 +304,12 @@ async function main() {
   };
   process.once("SIGINT", () => void shutdown());
   process.once("SIGTERM", () => void shutdown());
+  if (local.providerSecretPresent) {
+    console.log(
+      "Sağlayıcı anahtarı ayarlı. Yerel ajan aynı işletim sistemi kullanıcısıyla çalıştığı için ajansız mod etkin.",
+    );
+    return;
+  }
   if (withoutAgent || !hasBuild) {
     console.log(
       withoutAgent
@@ -295,7 +353,10 @@ if (
 ) {
   main().catch((error) => {
     console.error(
-      "Yerel Klas başlatılamadı. Portu ve veri klasörünü kontrol edin.",
+      error.message.startsWith("Eski Klas") ||
+        error.message.startsWith("İç model geçidi portu dolu")
+        ? error.message
+        : "Yerel Klas başlatılamadı. Portu ve veri klasörünü kontrol edin.",
     );
     process.exitCode = 1;
   });

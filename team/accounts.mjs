@@ -40,6 +40,11 @@ export function accounts(
       id TEXT PRIMARY KEY, slot INTEGER NOT NULL REFERENCES users(slot), expires INTEGER NOT NULL
     ) STRICT;
     CREATE TABLE IF NOT EXISTS team_plan (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS model_usage (
+      slot INTEGER NOT NULL, day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0,
+      prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(slot,day)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS devices (
       ref TEXT PRIMARY KEY, session TEXT UNIQUE REFERENCES sessions(id) ON DELETE CASCADE, label TEXT NOT NULL
     ) STRICT;
@@ -54,6 +59,40 @@ export function accounts(
   );
   return {
     bots: botStore(db, plan, now, modelEnv),
+    modelAllowed(slot) {
+      return slot > 0 && bySlot.get(slot)?.active === 1;
+    },
+    reserveModelRequest(slot, day, limit) {
+      return Boolean(
+        db
+          .prepare(
+            `
+        INSERT INTO model_usage(slot,day,requests) VALUES(?,?,1)
+        ON CONFLICT(slot,day) DO UPDATE SET requests=requests+1 WHERE requests<?
+      `,
+          )
+          .run(slot, day, limit).changes,
+      );
+    },
+    recordModelTokens(slot, day, prompt, completion) {
+      db.prepare(
+        `
+        UPDATE model_usage SET prompt_tokens=prompt_tokens+?, completion_tokens=completion_tokens+?
+        WHERE slot=? AND day=?
+      `,
+      ).run(prompt, completion, slot, day);
+    },
+    modelUsage(slot, from, to) {
+      return db
+        .prepare(
+          `
+        SELECT coalesce(sum(requests),0) AS requests, coalesce(sum(prompt_tokens),0) AS prompt,
+          coalesce(sum(completion_tokens),0) AS completion
+        FROM model_usage WHERE slot=? AND day>=? AND day<?
+      `,
+        )
+        .get(slot, from, to);
+    },
     plan,
     update(slot, form) {
       db.exec("BEGIN IMMEDIATE");
@@ -151,9 +190,9 @@ export function accounts(
           .run(digest(code), now()).changes
       )
         return null;
-      db.prepare(
-        "INSERT OR IGNORE INTO users VALUES(0,NULL,?,1)",
-      ).run("Yönetici");
+      db.prepare("INSERT OR IGNORE INTO users VALUES(0,NULL,?,1)").run(
+        "Yönetici",
+      );
       return this.open(0, agent);
     },
     open(slot, agent = "", githubId) {

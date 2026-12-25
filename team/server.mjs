@@ -9,6 +9,10 @@ import { usage } from "./weekly.mjs";
 import { pathToFileURL } from "node:url";
 import { accounts, lifetime } from "./accounts.mjs";
 import { page, login, dashboard, history, esc } from "./pages.mjs";
+import { once } from "node:events";
+import { agentModelSetup } from "./agent-model.mjs";
+import { modelDailyLimit, modelDay, modelGateway } from "./llm.mjs";
+import { resolveModelConfig } from "./model.mjs";
 
 const cookie = "__Host-klas";
 // Lax, not Strict: the browser withholds Strict cookies on the redirect that
@@ -26,6 +30,8 @@ export function gateway({
   scheme = "https",
   home = "/canvas/",
   agentUrl = (slot) => "http://agent" + slot + ":8000",
+  modelEnv = process.env,
+  onMemberEnabled = () => {},
   onMemberClosed = () => {},
   now = Date.now,
 }) {
@@ -206,11 +212,13 @@ export function gateway({
         if (!entry)
           return loginError(403, "Geçiş bileti geçersiz veya süresi dolmuş.");
         if (post) {
+          const wasActive = db.modelAllowed(slot);
           const token = db.open(
             slot,
             req.headers["user-agent"],
             entry.githubId,
           );
+          if (token && !wasActive) onMemberEnabled(slot);
           return token
             ? open(token, home, ticketCookie)
             : loginError(403, "Bu çalışma alanına erişim kapalı.");
@@ -344,13 +352,27 @@ export function gateway({
       }
       if (!post && path === "/hesap/hafta") {
         const previous = query.get("onceki") === "1";
-        const range = week(Date.now(), previous);
+        const range = week(now(), previous);
         const rows = await Promise.all(
-          members
-            .filter((m) => admin || m.slot === slot)
-            .map((m) =>
-              usage(m, keys[m.slot - 1], range, request, agentUrl(m.slot)),
-            ),
+          db
+            .list()
+            .filter((m) => m.status !== 0 && (admin || m.slot === slot))
+            .map(async (m) => ({
+              ...(m.active
+                ? await usage(
+                    m,
+                    keys[m.slot - 1],
+                    range,
+                    request,
+                    agentUrl(m.slot),
+                  )
+                : { name: m.name, slot: m.slot, missing: true }),
+              model: db.modelUsage(
+                m.slot,
+                modelDay(range.from),
+                modelDay(range.to),
+              ),
+            })),
         );
         return send(200, view(report(slot, range, rows, db.plan(), previous)));
       }
@@ -362,10 +384,24 @@ export function gateway({
         });
       }
       if (!post && ["/", "/hesap", "/hesap/"].includes(path)) {
+        const time = now();
+        const day = modelDay(time);
+        const tomorrow = modelDay(time + 86400000);
+        const today = admin
+          ? db.list().filter((member) => member.status !== 0)
+          : [{ slot, name: user.name }];
+        const requests = today
+          .map(
+            (member) =>
+              `<li>${esc(member.name)} · ${db.modelUsage(member.slot, day, tomorrow).requests} / ${modelDailyLimit(modelEnv)}</li>`,
+          )
+          .join("");
+        const modelStatus = `<section><h2>${resolveModelConfig(modelEnv) ? "Yapay zeka bağlı" : "Yapay zeka yapılandırılmamış"}</h2><p>Bugünkü model istekleri</p>${requests ? "<ul>" + requests + "</ul>" : "<p>Henüz etkinleşmiş üye yok.</p>"}</section>`;
         return send(
           200,
           view(
             nav(slot) +
+              modelStatus +
               (admin
                 ? panel()
                 : `<h1>Hesabım</h1><a class="button" target="_top" href="${esc(home)}">Sohbetleri aç</a>`),
@@ -392,6 +428,7 @@ export function gateway({
           if (op === "close" || op === "remove")
             tickets.remove((entry) => entry.slot === memberSlot);
           if (op === "close") onMemberClosed(memberSlot);
+          if (op === "open") onMemberEnabled(memberSlot);
           return redirect("/hesap");
         }
         const name = form.get("name")?.trim() || "";
@@ -408,7 +445,7 @@ export function gateway({
         function add(profile) {
           const result = db.invite(profile);
           if (result.error === "duplicate")
-            return notice(409, "Bu GitHub hesab? zaten ekli.");
+            return notice(409, "Bu GitHub hesabı zaten ekli.");
           if (result.error === "full")
             return notice(409, "Üye kontenjanı dolu.");
           return notice(201, profile.login + " ekibe eklendi.");
@@ -469,11 +506,11 @@ if (
     );
     process.exitCode = 1;
   } else {
-    start(command);
+    void start(command);
   }
 }
 
-function start(command) {
+async function start(command) {
   let db;
   let keys;
   try {
@@ -497,7 +534,36 @@ function start(command) {
     console.log(db.issueEmergency());
     db.close();
   } else {
-    gateway({ db, domain: process.env.KLAS_DOMAIN, keys }).listen(8080);
+    const models = modelGateway({ db, keys });
+    models.listen(8090, "0.0.0.0");
+    try {
+      await once(models, "listening");
+    } catch {
+      console.error("İç model geçidi 8090 portunda başlatılamadı.");
+      db.close();
+      process.exitCode = 1;
+      return;
+    }
+    const agentUrl = (slot) => "http://agent" + slot + ":8000";
+    const profiles = agentModelSetup({
+      db,
+      keys,
+      agentUrl,
+      baseUrl: "http://accounts:8090/v1",
+    });
+    gateway({
+      db,
+      domain: process.env.KLAS_DOMAIN,
+      keys,
+      agentUrl,
+      onMemberEnabled: profiles.start,
+      onMemberClosed(slot) {
+        profiles.stop(slot);
+        models.abortRequests(slot);
+      },
+    }).listen(8080);
+    for (const member of db.list())
+      if (member.active) profiles.start(member.slot);
     scheduleBots(db);
   }
 }

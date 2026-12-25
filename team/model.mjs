@@ -4,7 +4,7 @@ export const nvidiaEndpoint =
   "https://integrate.api.nvidia.com/v1/chat/completions";
 export const nvidiaModel = "z-ai/glm-5.3-flash";
 
-export function modelClient(env, request = fetch) {
+export function resolveModelConfig(env) {
   const profile = env.KLAS_BOT_PROVIDER;
   if (profile && profile !== "nvidia") return null;
   const model = profile ? nvidiaModel : env.KLAS_BOT_MODEL?.trim();
@@ -28,18 +28,24 @@ export function modelClient(env, request = fetch) {
     return null;
   const nvidia = url.hostname === "integrate.api.nvidia.com";
   if (nvidia && url.href !== nvidiaEndpoint) return null;
-  function key() {
-    const file = env.KLAS_BOT_KEY_FILE;
-    return (file ? readFileSync(file, "utf8") : env.KLAS_BOT_KEY || "").trim();
-  }
   try {
-    if ((nvidia || env.KLAS_BOT_KEY_FILE) && !key()) return null;
+    const file = env.KLAS_BOT_KEY_FILE;
+    const token = (
+      file ? readFileSync(file, "utf8") : env.KLAS_BOT_KEY || ""
+    ).trim();
+    if ((nvidia || file) && !token) return null;
+    return { url, model, nvidia, token };
   } catch {
     return null;
   }
+}
+
+export function modelClient(env, request = fetch) {
+  if (!resolveModelConfig(env)) return null;
   return async (messages) => {
-    const token = key();
-    if ((nvidia || env.KLAS_BOT_KEY_FILE) && !token) throw Error();
+    const config = resolveModelConfig(env);
+    if (!config) throw Error();
+    const { url, model, nvidia, token } = config;
     const res = await request(url, {
       method: "POST",
       redirect: "error",

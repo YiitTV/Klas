@@ -13,6 +13,234 @@ import { accounts, lifetime } from "./accounts.mjs";
 import { gateway } from "./server.mjs";
 import { deployment } from "./setup.mjs";
 import { github } from "./github.mjs";
+import { modelDay, modelGateway, modelToken } from "./llm.mjs";
+import { configureAgentModel } from "./agent-model.mjs";
+
+const modelEnv = {
+  KLAS_BOT_URL: "https://example.test/v1/chat/completions",
+  KLAS_BOT_MODEL: "example-model",
+  KLAS_BOT_KEY: "upstream-secret-example",
+  KLAS_MODEL_DAILY_REQUESTS: "5",
+};
+
+async function modelFixture(t, request, env = modelEnv) {
+  const db = accounts(":memory:", 1, Date.now, {});
+  db.invite({ id: 42, login: "ada" });
+  const key = "session-key-example";
+  const time = Date.UTC(2026, 11, 25, 22);
+  const server = modelGateway({
+    db,
+    keys: [key],
+    env,
+    request,
+    now: () => time,
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    const drained = server.abortRequests();
+    const closed = new Promise((resolve) => server.close(resolve));
+    server.closeAllConnections();
+    await closed;
+    await drained;
+    db.close();
+  });
+  const call = (payload, { token = modelToken(key), signal } = {}) =>
+    fetch(
+      "http://127.0.0.1:" +
+        server.address().port +
+        "/v1/" +
+        (payload ? "chat/completions" : "models"),
+      {
+        method: payload ? "POST" : "GET",
+        body: payload ? JSON.stringify(payload) : undefined,
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        signal,
+      },
+    );
+  return { db, call, day: modelDay(time), activate: () => db.open(1, "", 42) };
+}
+
+test("model gateway scopes model access, replaces untrusted options and enforces the daily limit", async (t) => {
+  const sent = [];
+  const fixture = await modelFixture(t, async (url, options) => {
+    sent.push(JSON.parse(options.body));
+    assert.equal(url.href, modelEnv.KLAS_BOT_URL);
+    assert.equal(
+      options.headers.Authorization,
+      "Bearer " + modelEnv.KLAS_BOT_KEY,
+    );
+    assert.equal(options.redirect, "error");
+    if (sent.length === 2)
+      return new Response(modelEnv.KLAS_BOT_KEY, { status: 401 });
+    if (sent.length === 3)
+      return new Response(modelEnv.KLAS_BOT_KEY, { status: 429 });
+    if (sent.length === 4)
+      return new Response(modelEnv.KLAS_BOT_KEY, { status: 403 });
+    if (sent.length === 5)
+      return new Response(modelEnv.KLAS_BOT_KEY, { status: 500 });
+    return Response.json(
+      {
+        choices: [{ message: { content: modelEnv.KLAS_BOT_KEY } }],
+        usage: { prompt_tokens: 12, completion_tokens: 4 },
+      },
+      { headers: { "x-hidden": modelEnv.KLAS_BOT_KEY } },
+    );
+  });
+  const { db, call, day, activate } = fixture;
+  assert.equal(day, "2026-12-26");
+  assert.equal((await call(null, { token: "0".repeat(64) })).status, 401);
+  assert.equal((await call()).status, 403);
+  activate();
+  const listing = await call();
+  assert.equal((await listing.json()).data[0].id, modelEnv.KLAS_BOT_MODEL);
+  assert.equal((await call({ messages: [], n: 2 })).status, 400);
+  assert.equal((await call({ messages: [], max_tokens: 16385 })).status, 400);
+  const response = await call({
+    messages: [{ role: "user", content: "Merhaba" }],
+    model: "foreign",
+    api_key: "foreign",
+    unknown: true,
+    max_tokens: 25,
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("x-hidden"), null);
+  assert.ok(!(await response.text()).includes(modelEnv.KLAS_BOT_KEY));
+  assert.deepEqual(Object.keys(sent[0]).sort(), [
+    "max_tokens",
+    "messages",
+    "model",
+  ]);
+  assert.equal(sent[0].model, modelEnv.KLAS_BOT_MODEL);
+  for (const status of [502, 429, 502, 502]) {
+    const failed = await call({ messages: [] });
+    assert.equal(failed.status, status);
+    assert.ok(!(await failed.text()).includes(modelEnv.KLAS_BOT_KEY));
+  }
+  const quota = await call({ messages: [] });
+  assert.equal(quota.status, 429);
+  assert.match((await quota.json()).error.message, /Günlük/);
+  assert.equal(sent.length, 5);
+  assert.deepEqual(
+    { ...db.modelUsage(1, day, "2026-12-27") },
+    { requests: 5, prompt: 12, completion: 4 },
+  );
+  assert.ok(db.updateMember(1, "close"));
+  assert.equal((await call({ messages: [] })).status, 403);
+});
+
+test(
+  "model stream forwards early, accounts for usage and aborts on disconnect",
+  { timeout: 5000 },
+  async (t) => {
+    let stream;
+    let upstreamSignal;
+    let notifyAbort;
+    const aborted = new Promise((resolve) => {
+      notifyAbort = resolve;
+    });
+    const { call, activate, db, day } = await modelFixture(
+      t,
+      async (_url, options) => {
+        assert.deepEqual(JSON.parse(options.body).stream_options, {
+          include_usage: true,
+        });
+        upstreamSignal = options.signal;
+        upstreamSignal.addEventListener("abort", notifyAbort, { once: true });
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              stream = controller;
+              stream.enqueue(Buffer.from('data: {"choices":[]}\n\n'));
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    );
+    activate();
+    const first = await call({ model: "ignored", messages: [], stream: true });
+    const reader = first.body.getReader();
+    const chunk = await reader.read();
+    assert.match(Buffer.from(chunk.value).toString(), /choices/);
+    const split = Math.floor(modelEnv.KLAS_BOT_KEY.length / 2);
+    stream.enqueue(
+      Buffer.from('data: {"content":"' + modelEnv.KLAS_BOT_KEY.slice(0, split)),
+    );
+    stream.enqueue(Buffer.from(modelEnv.KLAS_BOT_KEY.slice(split) + '"}\n\n'));
+    stream.enqueue(
+      Buffer.from(
+        'data: {"usage":{"prompt_tokens":8,"completion_tokens":3}}\n\n',
+      ),
+    );
+    stream.enqueue(Buffer.from("data: [DONE]\n\n"));
+    stream.close();
+    let rest = "";
+    while (true) {
+      const result = await reader.read();
+      if (result.done) break;
+      rest += Buffer.from(result.value).toString();
+    }
+    assert.match(rest, /\[DONE\]/);
+    assert.ok(!rest.includes(modelEnv.KLAS_BOT_KEY));
+    assert.match(rest, /\[gizlendi\]/);
+    assert.deepEqual(
+      { ...db.modelUsage(1, day, "2026-12-27") },
+      { requests: 1, prompt: 8, completion: 3 },
+    );
+    const cancellation = new AbortController();
+    const second = await call(
+      { messages: [], stream: true },
+      { signal: cancellation.signal },
+    );
+    const secondReader = second.body.getReader();
+    await secondReader.read();
+    cancellation.abort();
+    await aborted;
+    assert.equal(upstreamSignal.aborted, true);
+  },
+);
+
+test("agent setup persists only the derived model token and preserves existing profiles", async () => {
+  for (const active of ["Personal", null]) {
+    const calls = [];
+    const request = async (url, options) => {
+      calls.push({
+        path: url.pathname,
+        method: options.method,
+        body: options.body,
+      });
+      assert.equal(options.headers["X-Session-API-Key"], "agent-key");
+      return Response.json({
+        active_profile: active,
+        profiles: [{ name: "Personal", model: "other model" }],
+      });
+    };
+    await configureAgentModel({
+      target: "http://agent1:8000",
+      baseUrl: "http://accounts:8090/v1",
+      key: "agent-key",
+      model: modelEnv.KLAS_BOT_MODEL,
+      request,
+    });
+    const writes = calls.filter((call) => call.method === "POST");
+    assert.deepEqual(
+      writes.map((call) => call.path),
+      active
+        ? ["/api/profiles/Klas"]
+        : ["/api/profiles/Klas", "/api/profiles/Klas/activate"],
+    );
+    const profile = JSON.parse(writes[0].body);
+    assert.equal(profile.llm.model, "openai/" + modelEnv.KLAS_BOT_MODEL);
+    assert.equal(profile.llm.base_url, "http://accounts:8090/v1");
+    assert.equal(profile.llm.api_key, modelToken("agent-key"));
+    assert.equal(profile.include_secrets, true);
+    assert.ok(!writes[0].body.includes(modelEnv.KLAS_BOT_KEY));
+  }
+});
 
 const githubEnv = {
   KLAS_ADMIN_GITHUB_ID: "100",
@@ -167,6 +395,7 @@ test("local gateway protects the agent and keeps accounts available without it",
     dir,
     target,
     port: 0,
+    modelPort: 0,
     env: {},
     agentAvailable: () => enabled,
   };
@@ -465,7 +694,7 @@ test("owner activation, isolated sessions, read-only admin history and logout", 
   assert.equal(admin.status, 303);
   assert.match(
     admin.headers["set-cookie"][0],
-    /Secure; HttpOnly; SameSite=Strict/,
+    /Secure; HttpOnly; SameSite=Lax/,
   );
   const invite = (name) =>
     call("admin", "/hesap/davet", admin.cookie, { name });

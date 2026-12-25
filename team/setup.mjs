@@ -32,6 +32,9 @@ export function deployment(domain, count) {
         KLAS_BOT_MODEL: "${KLAS_BOT_MODEL:-}",
         KLAS_BOT_URL: "${KLAS_BOT_URL:-}",
         KLAS_BOT_KEY: "${KLAS_BOT_KEY:-}",
+        KLAS_BOT_KEY_FILE: "${KLAS_BOT_KEY_FILE:-}",
+        KLAS_BOT_PROVIDER: "${KLAS_BOT_PROVIDER:-}",
+        KLAS_MODEL_DAILY_REQUESTS: "${KLAS_MODEL_DAILY_REQUESTS:-}",
       },
       volumes: [
         "accounts:/data",
@@ -46,6 +49,8 @@ export function deployment(domain, count) {
           "runner",
           "model",
           "github",
+          "llm",
+          "agent-model",
         ].map((name) => `../${name}.mjs:/app/${name}.mjs:ro`),
       ],
     },
