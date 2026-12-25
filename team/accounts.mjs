@@ -95,6 +95,15 @@ export function accounts(
   return {
     bots: botStore(db, plan, now, modelEnv),
     backups: backupStore(db),
+    healthy() {
+      return (
+        db
+          .prepare(
+            "SELECT count(*) AS count FROM sqlite_schema WHERE name IN ('users','sessions')",
+          )
+          .get().count === 2
+      );
+    },
     linkedRepos() {
       return db
         .prepare("SELECT * FROM project_repos ORDER BY project_id")

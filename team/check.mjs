@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import "./check-backup.mjs";
+import "./check-install.mjs";
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import { modelClient, nvidiaEndpoint, nvidiaModel } from "./model.mjs";

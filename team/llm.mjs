@@ -129,6 +129,7 @@ export function modelGateway({
   env = process.env,
   request = fetch,
   git,
+  health,
   now = Date.now,
 }) {
   const tokens = keys.map((key) => Buffer.from(modelToken(key), "hex"));
@@ -137,6 +138,19 @@ export function modelGateway({
   const dailyLimit = modelDailyLimit(env);
 
   const server = createServer(async (req, res) => {
+    if (health && req.method === "GET" && req.url === "/saglik") {
+      let ready = false;
+      try {
+        ready = Boolean(await health());
+      } catch {
+        /* Reply without internal details. */
+      }
+      res.writeHead(ready ? 200 : 503, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      return void res.end(ready ? "Hazır\n" : "Hazır değil\n");
+    }
     if (git && req.url?.startsWith("/git/")) return git(req, res);
     const models = req.method === "GET" && req.url === "/v1/models";
     if (

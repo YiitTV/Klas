@@ -363,9 +363,7 @@ describe("conversation confirmation controls", () => {
       // The shortcut is its own element, not part of the label text, so the
       // label stays whole on narrow layouts that drop the hint.
       const confirm = within(screen.getByTestId("action-confirm-button"));
-      expect(
-        confirm.getByText("ACTION$CONFIRM"),
-      ).toBeInTheDocument();
+      expect(confirm.getByText("ACTION$CONFIRM")).toBeInTheDocument();
       expect(confirm.getByText(continueHint)).toBeInTheDocument();
       const reject = within(screen.getByTestId("action-reject-button"));
       expect(reject.getByText("ACTION$REJECT")).toBeInTheDocument();

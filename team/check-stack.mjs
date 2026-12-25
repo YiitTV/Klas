@@ -24,9 +24,10 @@ compose.services.accounts.command = [
   `
   import {accounts} from "./accounts.mjs";
   import {gateway} from "./server.mjs";
-  import {writeFileSync} from "node:fs";
+  import {modelGateway} from "./llm.mjs";
   const keys=JSON.parse(process.env.KLAS_KEYS);
   const db=accounts("/data/klas.sqlite",keys.length);
+  modelGateway({db,keys,health:async()=>db.healthy()}).listen(8090);
   gateway({db,domain:process.env.KLAS_DOMAIN,keys,
     githubEnv:{KLAS_ADMIN_GITHUB_ID:"100",KLAS_GITHUB_CLIENT_ID:"fake",KLAS_GITHUB_CLIENT_SECRET:"fake"},
     githubRequest:async (url,options)=>{
@@ -131,6 +132,8 @@ try {
   }
   const owner = await login("owner");
   assert.equal(owner.status, 303);
+  assert.equal((await call("admin", "/saglik", owner.cookie)).status, 404);
+  assert.equal((await call("u1", "/saglik")).status, 404);
   const invitation = await call("admin", "/hesap/davet", owner.cookie, {
     name: "ada",
   });

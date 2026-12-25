@@ -728,10 +728,26 @@ async function start(command) {
       base: "http://accounts:8090",
       backup,
     });
+    let accountsServer;
     const models = modelGateway({
       db,
       keys,
       git: gitGateway({ db, keys, app }),
+      health: async () => {
+        if (!db.healthy() || !accountsServer?.listening) return false;
+        const checks = await Promise.all(
+          keys.map(async (key, index) => {
+            const response = await fetch(agentUrl(index + 1) + "/server_info", {
+              headers: { "X-Session-API-Key": key },
+              redirect: "error",
+              signal: AbortSignal.timeout(4000),
+            });
+            void response.body?.cancel().catch(() => {});
+            return response.ok;
+          }),
+        );
+        return checks.every(Boolean);
+      },
     });
     models.listen(8090, "0.0.0.0");
     try {
@@ -748,7 +764,7 @@ async function start(command) {
       agentUrl,
       baseUrl: "http://accounts:8090/v1",
     });
-    const accountsServer = gateway({
+    accountsServer = gateway({
       db,
       domain: process.env.KLAS_DOMAIN,
       keys,
