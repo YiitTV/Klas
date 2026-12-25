@@ -518,6 +518,13 @@ export function SidebarRailBody({
   );
 }
 
+const TEAM_PAGES = [
+  [I18nKey.KLAS$ACCOUNT, ""],
+  [I18nKey.PROJECTS$TITLE, "/plan"],
+  [I18nKey.KLAS$BOTS, "/bot"],
+  [I18nKey.KLAS$WEEKLY_SUMMARY, "/hafta"],
+] as const;
+
 function TeamPanel() {
   const { t } = useTranslation("openhands");
   const panel = React.useRef<HTMLDialogElement>(null);
@@ -525,14 +532,7 @@ function TeamPanel() {
   return (
     <>
       <div className="flex flex-wrap gap-1">
-        {(
-          [
-            [I18nKey.KLAS$ACCOUNT, ""],
-            [I18nKey.PROJECTS$TITLE, "/plan"],
-            [I18nKey.KLAS$BOTS, "/bot"],
-            [I18nKey.KLAS$WEEKLY_SUMMARY, "/hafta"],
-          ] as const
-        ).map(([label, route]) => (
+        {TEAM_PAGES.map(([label, route]) => (
           <button
             type="button"
             key={label}

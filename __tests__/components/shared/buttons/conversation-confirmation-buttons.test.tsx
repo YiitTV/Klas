@@ -368,7 +368,7 @@ describe("conversation confirmation controls", () => {
       ).toBeInTheDocument();
       expect(confirm.getByText(continueHint)).toBeInTheDocument();
       const reject = within(screen.getByTestId("action-reject-button"));
-      expect(reject.getByText("BUTTON$CANCEL")).toBeInTheDocument();
+      expect(reject.getByText("ACTION$REJECT")).toBeInTheDocument();
       expect(reject.getByText(cancelHint)).toBeInTheDocument();
     },
   );
